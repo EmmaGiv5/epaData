@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+
+{% block title %}Comparison Results | epaData{% endblock %}
+{% block header %}Comparison Results{% endblock %}
+
+{% block content %}
+<section class="hero">
+    <div class="back-navigation">
+        <a class="button" href="{{ url_for(
+            'main.comparisons',
+            dataset=selected_dataset,
+            metric=selected_metric,
+            group_by=selected_group_by,
+            aggregation=selected_aggregation,
+            chart=selected_chart_type,
+            year_from=selected_year_from,
+            year_to=selected_year_to
+        ) }}">← Back To Comparisons</a>
+    </div>
+
+    <h1>Comparative Analysis Results</h1>
+
+    {% if comparison_error %}
+        <p class="error" role="alert">{{ comparison_error }}</p>
+    {% elif summaries %}
+        <p>
+            {{ selected_aggregation|capitalize }} {{ metric_label }}
+            {% if selected_baseline %}
+                is compared with <strong>{{ selected_baseline }}</strong>.
+            {% endif %}
+        </p>
+
+        <div class="card mb-4">
+            <div class="card-body">
+        <form method="GET" action="{{ url_for('main.comparisons_results') }}">
+            <input type="hidden" name="dataset" value="{{ selected_dataset }}">
+            <input type="hidden" name="metric" value="{{ selected_metric }}">
+            <input type="hidden" name="group_by" value="{{ selected_group_by }}">
+            <input type="hidden" name="aggregation" value="{{ selected_aggregation }}">
+            <input type="hidden" name="chart" value="{{ selected_chart_type }}">
+            <input type="hidden" name="year_from" value="{{ selected_year_from }}">
+            <input type="hidden" name="year_to" value="{{ selected_year_to }}">
+            <label for="baseline">Reference group for differences:</label>
+            <select id="baseline" name="baseline">
+                {% for summary in summaries %}
+                    <option value="{{ summary.group }}"
+                        {% if selected_baseline == summary.group %}selected{% endif %}>
+                        {{ summary.group }}
+                    </option>
+                {% endfor %}
+            </select>
+            <button class="button calculation-submit" type="submit">
+                Update Reference Group
+            </button>
+        </form>
+            </div>
+        </div>
+
+        <div style="position: relative; width: 100%; max-width: 1000px; height: 420px; margin: 30px auto;">
+            <canvas id="comparisonChart"></canvas>
+        </div>
+
+        <div style="overflow-x: auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Rank</th>
+                        <th>Group</th>
+                        <th>Records</th>
+                        <th>Missing</th>
+                        <th>Mean</th>
+                        <th>Median</th>
+                        <th>Standard deviation</th>
+                        <th>Minimum</th>
+                        <th>Maximum</th>
+                        <th>{{ selected_aggregation|capitalize }} ({{ units }})</th>
+                        <th>Difference from reference</th>
+                        <th>Percent difference</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for summary in summaries %}
+                        <tr>
+                            <td>{{ summary.rank if summary.rank is not none else "—" }}</td>
+                            <td>{{ summary.group }}</td>
+                            <td>{{ summary.count }}</td>
+                            <td>{{ summary.missing_count }}</td>
+                            <td>{{ summary.mean if summary.mean is not none else "—" }}</td>
+                            <td>{{ summary.median if summary.median is not none else "—" }}</td>
+                            <td>{{ summary.standard_deviation if summary.standard_deviation is not none else "—" }}</td>
+                            <td>{{ summary.minimum if summary.minimum is not none else "—" }}</td>
+                            <td>{{ summary.maximum if summary.maximum is not none else "—" }}</td>
+                            <td>{{ summary.comparison_value if summary.comparison_value is not none else "—" }}</td>
+                            <td>{{ summary.difference if summary.difference is not none else "—" }}</td>
+                            <td>
+                                {% if summary.percentage_difference is not none %}
+                                    {{ "%.4g"|format(summary.percentage_difference) }}%
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <h3>How to interpret this comparison</h3>
+        <ul>
+            <li>Each run uses one dataset and one measurement; values from different units are not mixed.</li>
+            <li>Missing or nonnumeric measurements are excluded from summaries and counted as missing.</li>
+            <li>Standard deviation is the sample standard deviation; it is undefined for a group with fewer than two values.</li>
+            <li>Percentage difference is relative to the selected reference group; it is undefined when that group's comparison value is zero.</li>
+            <li>Intensity and heat-rate values are missing when gross load is missing or zero.</li>
+            <li>Control status is classified from the available annual unit control field; unspecified entries remain a separate group.</li>
+            <li>These are descriptive comparisons, not statistical significance tests or causal conclusions.</li>
+        </ul>
+        {% include "_model_panel.html" %}
+    {% else %}
+        <p>No records were found for the selected dataset and period.</p>
+    {% endif %}
+</section>
+
+{% if summaries %}
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        const comparisonRows = {{ summaries | tojson }};
+        new Chart(document.getElementById("comparisonChart"), {
+            type: {{ selected_chart_type | tojson }},
+            data: {
+                labels: comparisonRows.map(row => row.group),
+                datasets: [{
+                    label: {{ (selected_aggregation|capitalize ~ " (" ~ units ~ ")") | tojson }},
+                    data: comparisonRows.map(row => row.comparison_value),
+                    backgroundColor: "rgba(54, 162, 235, 0.7)",
+                    borderColor: "rgba(54, 162, 235, 1)",
+                    borderWidth: 1
+                }]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: { y: { beginAtZero: true } },
+                plugins: { legend: { display: true } }
+            }
+        });
+    </script>
+{% endif %}
+{% endblock %}

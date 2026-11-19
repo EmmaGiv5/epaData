@@ -1,13 +1,19 @@
 """Build the modeling dataset from the Phase 1 database.
 
-Each row is one unit-year (year t). The target is the same unit's CO2 in year
-t + 1, and only consecutive years are paired.
+Each row is one unit-year (year t). Pollutant targets are measured for the
+same unit in year t + 1, and only consecutive years are paired.
 """
 
 import numpy as np
 import pandas as pd
+from sqlalchemy import func
 
-from machine_learning.config import CATEGORICAL_FEATURES, NUMERIC_FEATURES
+from machine_learning.config import (
+    ANALYSIS_STATES,
+    CATEGORICAL_FEATURES,
+    NUMERIC_FEATURES,
+    POLLUTANTS,
+)
 
 
 def coerce_frame(frame):
@@ -19,6 +25,13 @@ def coerce_frame(frame):
         series = frame[column].astype(object)
         frame[column] = series.where(series.notna(), np.nan)
     return frame
+
+
+def restrict_to_analysis_states(frame):
+    """Keep annual rows for the five states included in the regional model."""
+    frame = frame.copy()
+    frame["state"] = frame["state"].astype("string").str.strip().str.upper()
+    return frame[frame["state"].isin(ANALYSIS_STATES)].copy()
 
 
 def get_forecast_data():
@@ -34,6 +47,8 @@ def get_forecast_data():
             AnnualRecord.gross_load,
             AnnualRecord.heat_input,
             AnnualRecord.co2_mass,
+            AnnualRecord.so2_mass,
+            AnnualRecord.nox_mass,
             Unit.primary_fuel,
             Unit.unit_type,
             Facility.state,
@@ -47,39 +62,49 @@ def get_forecast_data():
         rows,
         columns=[
             "unit_id", "year", "operating_time", "gross_load", "heat_input",
-            "co2_mass", "primary_fuel", "unit_type", "state",
+            "co2_mass", "so2_mass", "nox_mass", "primary_fuel", "unit_type",
+            "state",
         ],
     )
     return build_forecast_frame(df)
 
 
 def build_forecast_frame(df):
-    """Pair each unit-year with the same unit's CO2 one year later."""
-    df = df.copy()
-    for column in ("operating_time", "gross_load", "heat_input", "co2_mass"):
+    """Pair unit-year features with each pollutant reported one year later."""
+    df = restrict_to_analysis_states(df)
+    df = df.rename(columns={
+        f"{pollutant['previous'][:-5]}": pollutant["previous"]
+        for pollutant in POLLUTANTS.values()
+    })
+    emissions_columns = [
+        pollutant["previous"] for pollutant in POLLUTANTS.values()
+    ]
+    for column in ("operating_time", "gross_load", "heat_input", *emissions_columns):
         df[column] = pd.to_numeric(df[column], errors="coerce")
+    for column in emissions_columns:
+        df[column] = df[column].where(df[column] >= 0)
 
     df = df.drop_duplicates(subset=["unit_id", "year"])
     df = df.sort_values(["unit_id", "year"])
 
     grouped = df.groupby("unit_id")
     next_year = grouped["year"].shift(-1)
-    next_co2 = grouped["co2_mass"].shift(-1)
 
     # Only keep the next value when it is exactly one year later (no gaps).
-    df["co2_mass_next"] = next_co2.where(next_year == df["year"] + 1)
+    for pollutant in POLLUTANTS.values():
+        previous = pollutant["previous"]
+        target = pollutant["target"]
+        df[target] = grouped[previous].shift(-1).where(
+            next_year == df["year"] + 1
+        )
     df["target_year"] = df["year"] + 1
-    df = df.rename(columns={"co2_mass": "co2_mass_prev"})
 
-    df = df.dropna(
-        subset=["co2_mass_prev", "co2_mass_next", "gross_load", "heat_input"]
-    )
+    df = df.dropna(subset=["gross_load", "heat_input"])
     df = df[
         (df["gross_load"] > 0)
         & (df["heat_input"] >= 0)
-        & (df["co2_mass_prev"] >= 0)
-        & (df["co2_mass_next"] >= 0)
     ]
+    df = df.dropna(subset=[p["target"] for p in POLLUTANTS.values()], how="all")
     return df.reset_index(drop=True)
 
 
@@ -95,6 +120,8 @@ def get_unit_baseline(unit_id):
             AnnualRecord.gross_load,
             AnnualRecord.heat_input,
             AnnualRecord.co2_mass,
+            AnnualRecord.so2_mass,
+            AnnualRecord.nox_mass,
             Unit.primary_fuel,
             Unit.unit_type,
             Unit.epa_unit_id,
@@ -104,6 +131,7 @@ def get_unit_baseline(unit_id):
         .join(Unit, AnnualRecord.unit_id == Unit.id)
         .join(Facility, Unit.facility_id == Facility.id)
         .filter(AnnualRecord.unit_id == unit_id)
+        .filter(func.upper(func.trim(Facility.state)).in_(ANALYSIS_STATES))
         .order_by(AnnualRecord.reporting_year.desc())
         .first()
     )
@@ -122,6 +150,8 @@ def get_unit_baseline(unit_id):
             "heat_input": number(row.heat_input),
             "operating_time": number(row.operating_time),
             "co2_mass_prev": number(row.co2_mass),
+            "so2_mass_prev": number(row.so2_mass),
+            "nox_mass_prev": number(row.nox_mass),
             "primary_fuel": row.primary_fuel,
             "unit_type": row.unit_type,
             "state": row.state,

@@ -1,0 +1,151 @@
+{% extends "base.html" %}
+
+{% block title %}Factored Calculation Results | epaData{% endblock %}
+{% block header %}Factored Calculation Results{% endblock %}
+
+{% block content %}
+<section class="hero">
+    <div class="back-navigation">
+        <a class="button" href="{{ url_for(
+            'main.factored_calculations',
+            state=calc_state,
+            year=calc_year
+        ) }}">← Back To Factored Calculations</a>
+    </div>
+
+    <h1>TRACI 2.2 Environmental Impact Results</h1>
+
+    {% if calc_error %}
+        <p class="error" role="alert">{{ calc_error }}</p>
+    {% elif calc_results %}
+        <p>
+            Emissions were converted from short tons to kilograms
+            before applying characterization factors.
+        </p>
+
+        <div style="overflow-x:auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>State</th>
+                        <th>Year</th>
+                        <th>Impact Category</th>
+                        <th>Calculated Impact</th>
+                        <th>Unit</th>
+                        <th>Substances</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for result in calc_results %}
+                        <tr>
+                            <td>{{ result.state }}</td>
+                            <td>{{ result.year }}</td>
+                            <td>{{ result.category }}</td>
+                            <td>{{ "%.6g"|format(result.value) }}</td>
+                            <td>{{ result.unit }}</td>
+                            <td>{{ result.substances }}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card mt-4">
+            <div class="card-body">
+                <h2>Environmental Impact Visualization</h2>
+                <div style="height:400px;">
+                    <canvas id="factoredChart"></canvas>
+                </div>
+            </div>
+        </div>
+    {% else %}
+        <p>No calculation results were found for these filters.</p>
+    {% endif %}
+</section>
+
+{% if calc_results %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script id="factored-data" type="application/json">
+    {{ calc_results | tojson }}
+</script>
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const dataElement = document.getElementById("factored-data");
+    const canvas = document.getElementById("factoredChart");
+
+    if (!dataElement || !canvas) {
+        console.error("Factored chart elements were not found.");
+        return;
+    }
+
+    const results = JSON.parse(dataElement.textContent);
+
+    if (!results.length) {
+        return;
+    }
+
+    const categories = [...new Set(results.map(item => item.category))];
+    const years = [...new Set(
+        results.map(item => Number(item.year))
+    )].sort((a, b) => a - b);
+    const colors = [
+        "#2563eb",
+        "#dc2626",
+        "#16a34a",
+        "#9333ea",
+        "#ea580c",
+        "#0891b2",
+        "#be185d"
+    ];
+    const datasets = categories.map((category, index) => ({
+        label: category,
+        data: years.map(year => {
+            const matching = results.filter(item =>
+                Number(item.year) === year && item.category === category
+            );
+            return matching.length
+                ? matching.reduce(
+                    (sum, item) => sum + Number(item.value),
+                    0
+                )
+                : null;
+        }),
+        backgroundColor: colors[index % colors.length],
+        borderColor: colors[index % colors.length],
+        borderWidth: 2
+    }));
+
+    new Chart(canvas, {
+        type: "bar",
+        data: { labels: years, datasets: datasets },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                title: {
+                    display: true,
+                    text: "TRACI 2.2 Environmental Impacts"
+                },
+                legend: { display: true }
+            },
+            scales: {
+                y: {
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: "Calculated Environmental Impact"
+                    }
+                },
+                x: {
+                    title: {
+                        display: true,
+                        text: "Reporting Year"
+                    }
+                }
+            }
+        }
+    });
+});
+</script>
+{% endif %}
+{% endblock %}

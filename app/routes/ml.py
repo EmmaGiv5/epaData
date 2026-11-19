@@ -1,6 +1,9 @@
-"""JSON endpoints used by the prediction / sensitivity panel on /comparisons."""
+"""JSON endpoints used by the prediction / sensitivity panel on Comparisons."""
+
+import math
 
 from flask import Blueprint, jsonify, request
+from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
@@ -47,27 +50,45 @@ def _model_name(data):
     return name
 
 
+def _pollutant_name(data):
+    pollutant = data.get("pollutant", config.DEFAULT_POLLUTANT)
+    if pollutant not in config.POLLUTANTS:
+        raise ValueError("Choose CO2, SOX, or NOX as the prediction target.")
+    return pollutant
+
+
 def _optional_float(value):
     if value in (None, ""):
         return None
     try:
-        return float(value)
+        number = float(value)
     except (TypeError, ValueError):
         raise ValueError("Minimum and maximum must be numbers.")
+    if not math.isfinite(number):
+        raise ValueError("Minimum and maximum must be finite numbers.")
+    return number
 
 
 @ml_bp.route("/metrics")
 def metrics():
-    names = available_models()
+    pollutant = request.args.get("pollutant", config.DEFAULT_POLLUTANT)
+    if pollutant not in config.POLLUTANTS:
+        return _error("Choose CO2, SOX, or NOX as the prediction target.")
+    names = available_models(pollutant)
     if not names:
-        return _error("No trained models found. Run train_models.py first.", 503)
+        label = config.POLLUTANTS[pollutant]["label"]
+        return _error(
+            f"No trained {label} models found. Run train_models.py first.", 503
+        )
 
     models = []
     for name in names:
-        saved = load_model(name)
+        saved = load_model(name, pollutant)
         models.append({
             "name": name,
             "label": saved["label"],
+            "pollutant": saved["pollutant"],
+            "pollutant_label": saved["pollutant_label"],
             "metrics": saved["metrics"],
             "params": saved["params"],
             "train_target_years": saved["train_target_years"],
@@ -78,11 +99,14 @@ def metrics():
             "trained_at": saved["trained_at"],
             "features": saved["features"],
             "target": saved["target"],
+            "training_states": saved["training_states"],
         })
 
-    reference = load_model(names[0])
+    reference = load_model(names[0], pollutant)
     return jsonify({
         "models": models,
+        "pollutant": pollutant,
+        "pollutant_label": config.POLLUTANTS[pollutant]["label"],
         "persistence": reference["persistence"],
         "train_ranges": reference["train_ranges"],
         "categories": reference["categories"],
@@ -90,31 +114,25 @@ def metrics():
             {"key": key, **config.VARIABLES[key]} for key in config.NUMERIC_FEATURES
         ],
         "target_unit": config.TARGET_UNIT,
+        "states": list(config.ANALYSIS_STATES),
     })
 
 
 @ml_bp.route("/states")
 def states():
-    rows = (
-        db.session.query(Facility.state)
-        .filter(Facility.state.isnot(None))
-        .distinct()
-        .order_by(Facility.state)
-        .all()
-    )
-    return jsonify({"states": [row[0] for row in rows]})
+    return jsonify({"states": list(config.ANALYSIS_STATES)})
 
 
 @ml_bp.route("/units")
 def units():
     state = request.args.get("state", "").strip()
-    if not state:
-        return _error("Choose a state first.")
+    if state not in config.ANALYSIS_STATES:
+        return _error("Choose one of the supported analysis states.")
     rows = (
         db.session.query(Unit.id, Facility.facility_name, Unit.epa_unit_id)
         .join(Facility, Unit.facility_id == Facility.id)
         .join(AnnualRecord, AnnualRecord.unit_id == Unit.id)
-        .filter(Facility.state == state)
+        .filter(func.upper(func.trim(Facility.state)) == state)
         .distinct()
         .order_by(Facility.facility_name, Unit.epa_unit_id)
         .limit(2000)
@@ -141,12 +159,19 @@ def baseline():
 @ml_bp.route("/predict", methods=["POST"])
 def predict():
     data = _body()
-    return jsonify({"predictions": predict_all(data.get("baseline") or {})})
+    pollutant = _pollutant_name(data)
+    return jsonify({
+        "pollutant": pollutant,
+        "pollutant_label": config.POLLUTANTS[pollutant]["label"],
+        "target_unit": config.TARGET_UNIT,
+        "predictions": predict_all(data.get("baseline") or {}, pollutant),
+    })
 
 
 @ml_bp.route("/sensitivity", methods=["POST"])
 def sensitivity_curve():
     data = _body()
+    pollutant = _pollutant_name(data)
     return jsonify(oat_sweep(
         _model_name(data),
         data.get("baseline") or {},
@@ -154,14 +179,17 @@ def sensitivity_curve():
         low=_optional_float(data.get("min")),
         high=_optional_float(data.get("max")),
         steps=int(data.get("steps") or 25),
+        pollutant=pollutant,
     ))
 
 
 @ml_bp.route("/scenarios", methods=["POST"])
 def scenarios():
     data = _body()
+    pollutant = _pollutant_name(data)
     return jsonify(run_scenarios(
         _model_name(data),
         data.get("baseline") or {},
         fuel=(data.get("fuel") or "").strip() or None,
+        pollutant=pollutant,
     ))

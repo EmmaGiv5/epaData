@@ -1,0 +1,161 @@
+<section
+    class="ml-panel"
+    id="next-year-forecast"
+    aria-labelledby="forecast-heading"
+    data-api-root="{{ request.script_root }}/api/ml"
+>
+    <h2 id="forecast-heading">Next-year emissions prediction</h2>
+    <p>
+        Choose CO2, SOX, or NOX to predict a unit's emissions for the year
+        after its latest report. Sensitivity results show model response to
+        changed inputs, not causal effects.
+    </p>
+
+    <div id="ml-status" class="ml-status" role="status" aria-live="polite">
+        Loading model information…
+    </div>
+
+    <div class="ml-card">
+        <h3>Model validation</h3>
+        <p id="ml-model-description">
+            Models are evaluated on later reporting years than the training data.
+        </p>
+        <div class="ml-table-wrap">
+            <table id="ml-metrics">
+                <thead>
+                    <tr>
+                        <th>Model</th>
+                        <th>Validation MAE</th>
+                        <th>Test year</th>
+                        <th>Test MAE</th>
+                        <th>Test RMSE</th>
+                        <th>Test R²</th>
+                    </tr>
+                </thead>
+                <tbody></tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="ml-card">
+        <h3>Prediction inputs</h3>
+        <p>Pick a unit to prefill the latest annual values, then adjust as needed.</p>
+        <div class="ml-controls">
+            <label for="ml-pollutant">Pollutant to predict</label>
+            <select id="ml-pollutant">
+                <option value="co2">CO2</option>
+                <option value="sox">SOX</option>
+                <option value="nox">NOX</option>
+            </select>
+
+            <label for="ml-state">State</label>
+            <select id="ml-state">
+                <option value="">Select a state</option>
+            </select>
+
+            <label for="ml-unit">Unit</label>
+            <select id="ml-unit" disabled>
+                <option value="">Select a state first</option>
+            </select>
+
+            <label for="ml-model">Prediction model</label>
+            <select id="ml-model"></select>
+        </div>
+
+        <form id="ml-baseline-form">
+            <div class="ml-controls">
+                <label for="ml-gross-load">Gross load (MWh)</label>
+                <input id="ml-gross-load" name="gross_load" type="number" min="0" step="any">
+
+                <label for="ml-heat-input">Heat input (mmBtu)</label>
+                <input id="ml-heat-input" name="heat_input" type="number" min="0" step="any">
+
+                <label for="ml-operating-time">Operating time (hours)</label>
+                <input id="ml-operating-time" name="operating_time" type="number" min="0" step="any">
+
+                <label for="ml-co2-previous">Latest CO2 mass (short tons)</label>
+                <input id="ml-co2-previous" name="co2_mass_prev" type="number" min="0" step="any">
+
+                <label for="ml-sox-previous">Latest SOX mass (short tons)</label>
+                <input id="ml-sox-previous" name="so2_mass_prev" type="number" min="0" step="any">
+
+                <label for="ml-nox-previous">Latest NOX mass (short tons)</label>
+                <input id="ml-nox-previous" name="nox_mass_prev" type="number" min="0" step="any">
+
+                <label for="ml-fuel">Primary fuel</label>
+                <input id="ml-fuel" name="primary_fuel" type="text">
+
+                <label for="ml-unit-type">Unit type</label>
+                <input id="ml-unit-type" name="unit_type" type="text">
+
+                <label for="ml-input-state">Facility state</label>
+                <input id="ml-input-state" name="state" type="text" maxlength="2">
+            </div>
+            <p id="ml-unit-label"></p>
+            <button class="button" type="submit" disabled>Predict next-year emissions</button>
+        </form>
+        <div id="ml-predictions" class="ml-results" aria-live="polite"></div>
+    </div>
+
+    <div class="ml-card">
+        <h3>Sensitivity analysis</h3>
+        <p>
+            Change one numeric input at a time around the current values.
+            Values beyond the model's training range are marked.
+        </p>
+        <form id="ml-sensitivity-form">
+            <div class="ml-controls">
+                <label for="ml-variable">Input to vary</label>
+                <select id="ml-variable">
+                    <option value="gross_load">Gross load</option>
+                    <option value="heat_input">Heat input</option>
+                    <option value="operating_time">Operating time</option>
+                    <option value="co2_mass_prev">Latest CO2 mass</option>
+                    <option value="so2_mass_prev">Latest SOX mass</option>
+                    <option value="nox_mass_prev">Latest NOX mass</option>
+                </select>
+                <label for="ml-min">Minimum (optional)</label>
+                <input id="ml-min" type="number" min="0" step="any">
+                <label for="ml-max">Maximum (optional)</label>
+                <input id="ml-max" type="number" min="0" step="any">
+                <label for="ml-steps">Points</label>
+                <input id="ml-steps" type="number" min="2" max="101" value="25">
+            </div>
+            <button class="button" type="submit" disabled>Run sensitivity analysis</button>
+        </form>
+        <div id="ml-sensitivity-message" class="ml-status" role="status" aria-live="polite"></div>
+        <div class="ml-chart-wrap">
+            <canvas id="ml-sensitivity-chart" aria-label="Sensitivity curve"></canvas>
+        </div>
+    </div>
+
+    <div class="ml-card">
+        <h3>Scenario comparison</h3>
+        <p>Compare the baseline with predefined changes to operating inputs.</p>
+        <button id="ml-run-scenarios" class="button" type="button" disabled>Compare scenarios</button>
+        <div id="ml-scenarios" class="ml-table-wrap"></div>
+    </div>
+</section>
+
+<style>
+    .ml-panel { display: grid; gap: 18px; text-align: left; }
+    .ml-panel > h2, .ml-panel > p { margin: 0; }
+    .ml-card { padding: 22px; background: #fff; border: 1px solid #dce2e7; border-radius: 8px; }
+    .ml-card h3 { margin-top: 0; }
+    .ml-controls { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(180px, 2fr); gap: 10px 16px; align-items: center; }
+    .ml-controls input, .ml-controls select { width: 100%; min-width: 0; padding: 8px; border: 1px solid #aeb8c2; border-radius: 4px; }
+    .ml-status { min-height: 1.5em; color: #52616b; }
+    .ml-results { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+    .ml-result { min-width: 180px; padding: 14px; background: #f4f7f6; border-radius: 6px; }
+    .ml-result strong { display: block; color: #251101; font-size: 1.2em; }
+    .ml-table-wrap { overflow-x: auto; }
+    .ml-chart-wrap { position: relative; width: 100%; height: 340px; margin-top: 18px; }
+    .ml-warning { color: #8a4b08; }
+    @media (max-width: 650px) {
+        .ml-controls { grid-template-columns: 1fr; gap: 6px; }
+        .ml-controls label:not(:first-child) { margin-top: 8px; }
+    }
+</style>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script defer src="{{ url_for('static', filename='js/ml_panel.js') }}"></script>

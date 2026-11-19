@@ -22,7 +22,11 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
 from machine_learning import config
-from machine_learning.data_preparation import coerce_frame, get_forecast_data
+from machine_learning.data_preparation import (
+    coerce_frame,
+    get_forecast_data,
+    restrict_to_analysis_states,
+)
 
 
 def candidate_models():
@@ -84,74 +88,96 @@ def _simple_params(regressor):
 
 def train_all(df=None, model_dir=None):
     df = get_forecast_data() if df is None else df
+    df = restrict_to_analysis_states(df)
+    if df.empty:
+        raise ValueError(
+            "No annual forecast records were found for "
+            f"{', '.join(config.ANALYSIS_STATES)}."
+        )
     model_dir = config.MODEL_DIR if model_dir is None else model_dir
     model_dir.mkdir(parents=True, exist_ok=True)
 
-    target_years = sorted(int(y) for y in df["target_year"].unique())
-    if len(target_years) < 3:
-        raise ValueError(
-            "At least three predicted years (four reporting years with "
-            "consecutive records) are needed for train/validation/test splits."
-        )
-    test_year, val_year = target_years[-1], target_years[-2]
-
-    train = df[df["target_year"] < val_year]
-    val = df[df["target_year"] == val_year]
-    test = df[df["target_year"] == test_year]
-
-    X_train = coerce_frame(train[config.FEATURES])
-    y_train = train[config.TARGET]
-
-    train_ranges = {
-        column: [float(X_train[column].min()), float(X_train[column].max())]
-        for column in config.NUMERIC_FEATURES
-    }
-    categories = {
-        column: sorted(str(v) for v in X_train[column].dropna().unique())
-        for column in config.CATEGORICAL_FEATURES
-    }
-
-    # Reference that needs no model: "next year = this year"
-    persistence = {
-        "validation": evaluate(val[config.TARGET], val["co2_mass_prev"]),
-        "test": evaluate(test[config.TARGET], test["co2_mass_prev"]),
-    }
-
     summaries = []
-    for name, regressor in candidate_models().items():
-        model = build_pipeline(regressor)
-        model.fit(X_train, y_train)
+    for pollutant_name, pollutant in config.POLLUTANTS.items():
+        target, previous = pollutant["target"], pollutant["previous"]
+        pollutant_df = df.dropna(subset=[target, previous])
+        pollutant_df = pollutant_df[
+            (pollutant_df[target] >= 0) & (pollutant_df[previous] >= 0)
+        ]
+        target_years = sorted(
+            int(year) for year in pollutant_df["target_year"].unique()
+        )
+        if len(target_years) < 3:
+            continue
 
-        metrics = {
-            "validation": evaluate(
-                val[config.TARGET], model.predict(coerce_frame(val[config.FEATURES]))
-            ),
-            "test": evaluate(
-                test[config.TARGET], model.predict(coerce_frame(test[config.FEATURES]))
-            ),
+        test_year, val_year = target_years[-1], target_years[-2]
+        train = pollutant_df[pollutant_df["target_year"] < val_year]
+        val = pollutant_df[pollutant_df["target_year"] == val_year]
+        test = pollutant_df[pollutant_df["target_year"] == test_year]
+
+        X_train = coerce_frame(train[config.FEATURES])
+        y_train = train[target]
+        train_ranges = {
+            column: [float(X_train[column].min()), float(X_train[column].max())]
+            for column in config.NUMERIC_FEATURES
+        }
+        categories = {
+            column: sorted(str(v) for v in X_train[column].dropna().unique())
+            for column in config.CATEGORICAL_FEATURES
+        }
+        persistence = {
+            "validation": evaluate(val[target], val[previous]),
+            "test": evaluate(test[target], test[previous]),
         }
 
-        artifact = {
-            "name": name,
-            "label": config.MODEL_NAMES[name],
-            "model": model,
-            "features": config.FEATURES,
-            "target": config.TARGET,
-            "metrics": metrics,
-            "persistence": persistence,
-            "train_target_years": [int(train["target_year"].min()), int(train["target_year"].max())],
-            "validation_year": val_year,
-            "test_year": test_year,
-            "train_rows": int(len(train)),
-            "train_ranges": train_ranges,
-            "categories": categories,
-            "params": _simple_params(regressor),
-            "pipeline_version": config.PIPELINE_VERSION,
-            "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        joblib.dump(artifact, model_dir / f"{name}.joblib")
+        for name, regressor in candidate_models().items():
+            model = build_pipeline(regressor)
+            model.fit(X_train, y_train)
 
-        summaries.append({k: v for k, v in artifact.items() if k != "model"})
+            metrics = {
+                "validation": evaluate(
+                    val[target], model.predict(coerce_frame(val[config.FEATURES]))
+                ),
+                "test": evaluate(
+                    test[target], model.predict(coerce_frame(test[config.FEATURES]))
+                ),
+            }
+
+            artifact = {
+                "name": name,
+                "label": config.MODEL_NAMES[name],
+                "pollutant": pollutant_name,
+                "pollutant_label": pollutant["label"],
+                "model": model,
+                "features": config.FEATURES,
+                "target": target,
+                "metrics": metrics,
+                "persistence": persistence,
+                "train_target_years": [
+                    int(train["target_year"].min()),
+                    int(train["target_year"].max()),
+                ],
+                "validation_year": val_year,
+                "test_year": test_year,
+                "train_rows": int(len(train)),
+                "training_states": list(config.ANALYSIS_STATES),
+                "train_ranges": train_ranges,
+                "categories": categories,
+                "params": _simple_params(regressor),
+                "pipeline_version": config.PIPELINE_VERSION,
+                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            joblib.dump(
+                artifact,
+                model_dir / config.model_filename(pollutant_name, name),
+            )
+            summaries.append({k: v for k, v in artifact.items() if k != "model"})
+
+    if not summaries:
+        raise ValueError(
+            "No pollutant has enough non-missing annual data for a "
+            "chronological train/validation/test split in the selected states."
+        )
 
     with open(model_dir / "metadata.json", "w", encoding="utf-8") as handle:
         json.dump(summaries, handle, indent=2, default=str)

@@ -144,6 +144,42 @@ bar or line charts. Its conclusions are descriptive; inferential tests such as
 confidence intervals, two-sample tests, ANOVA, and nonparametric tests are not
 implemented.
 
+### Next-year emissions prediction and sensitivity
+
+The comparison results page also includes a next-year emissions forecasting panel.
+It trains on normalized `annual_records` joined to `units` and `facilities`,
+pairs only consecutive annual reports for the same unit, and predicts the
+unit's CO2, SOX (EPA SO2 mass), or NOX mass for the following year from its
+current gross load, heat input, operating time, all three pollutant masses,
+fuel, unit type, and state. Each target has separately trained median baseline,
+Ridge regression, and random-forest models. Select the pollutant in the panel
+after importing annual unit data:
+
+The regional model is restricted to Kentucky (KY), Alabama (AL), Georgia (GA),
+Tennessee (TN), and Mississippi (MS). Both model training and the unit selector
+use only those states; other states are excluded from training.
+
+```bash
+python train_models.py
+```
+
+Training uses a chronological split by target year for each pollutant (earlier
+years for training, the second-most-recent year for validation, and the most
+recent year for testing). The panel reports validation/test MAE, RMSE, and
+R-squared beside a persistence reference (next year's emissions equal this
+year's). At least three target years with usable pollutant measurements are
+required for each target; targets without enough records are not available for
+prediction and show an unavailable-model message. Model files are written to
+`saved_models/`; rerun training when the source data changes.
+
+Choose a state and unit to prefill the latest reported inputs, or enter values
+directly. The panel compares predictions from every available model, plots a
+one-variable-at-a-time sensitivity curve, and compares predefined input
+scenarios for the selected pollutant. Sensitivity curves and scenarios describe
+fitted-model responses; they are not causal estimates. Predictions outside the
+training ranges or unseen categories are flagged. Forecast mass is reported in
+short tons.
+
 The **Factored Calculations** page calculates potential TRACI 2.2 impacts from
 normalized annual CAMPD unit records. It matches the exact pollutant names
 `CARBON DIOXIDE`, `SULFUR DIOXIDE`, and `NITROGEN OXIDES` in

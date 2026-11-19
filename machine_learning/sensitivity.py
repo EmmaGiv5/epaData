@@ -62,6 +62,8 @@ def range_warnings(saved, inputs):
 def model_metadata(saved):
     return {
         "model": saved["label"],
+        "pollutant": saved["pollutant"],
+        "pollutant_label": saved["pollutant_label"],
         "features": saved["features"],
         "target": saved["target"],
         "params": saved["params"],
@@ -72,21 +74,33 @@ def model_metadata(saved):
     }
 
 
-def oat_sweep(model_name, baseline, variable, low=None, high=None, steps=25):
+def oat_sweep(
+    model_name,
+    baseline,
+    variable,
+    low=None,
+    high=None,
+    steps=25,
+    pollutant=config.DEFAULT_POLLUTANT,
+):
     if variable not in config.NUMERIC_FEATURES:
         raise ValueError("Choose a numeric input variable to vary.")
 
-    saved = load_model(model_name)
+    saved = load_model(model_name, pollutant)
     base = normalize_inputs(baseline)
     base_value = base[variable]
     train_low, train_high = saved["train_ranges"][variable]
 
     if low is None or high is None:
         if not math.isfinite(base_value) or base_value == 0:
-            low, high = train_low, train_high
+            default_low, default_high = train_low, train_high
         else:
-            low, high = base_value * 0.5, base_value * 1.5
+            default_low, default_high = base_value * 0.5, base_value * 1.5
+        low = default_low if low is None else low
+        high = default_high if high is None else high
     low, high = float(low), float(high)
+    if not math.isfinite(low) or not math.isfinite(high):
+        raise ValueError("The minimum and maximum must be finite numbers.")
     if low < 0 or high <= low:
         raise ValueError("The maximum must be larger than the minimum, and both must be 0 or more.")
 
@@ -94,8 +108,8 @@ def oat_sweep(model_name, baseline, variable, low=None, high=None, steps=25):
     values = np.linspace(low, high, steps)
 
     rows = [{**base, variable: float(v)} for v in values]
-    baseline_prediction = float(predict_rows(model_name, [base])[0])
-    predictions = predict_rows(model_name, rows)
+    baseline_prediction = float(predict_rows(model_name, [base], pollutant)[0])
+    predictions = predict_rows(model_name, rows, pollutant)
 
     points = []
     for value, prediction in zip(values, predictions):
@@ -118,8 +132,14 @@ def oat_sweep(model_name, baseline, variable, low=None, high=None, steps=25):
     }
 
 
-def run_scenarios(model_name, baseline, scenarios=None, fuel=None):
-    saved = load_model(model_name)
+def run_scenarios(
+    model_name,
+    baseline,
+    scenarios=None,
+    fuel=None,
+    pollutant=config.DEFAULT_POLLUTANT,
+):
+    saved = load_model(model_name, pollutant)
     base = normalize_inputs(baseline)
 
     specs = list(scenarios) if scenarios else list(DEFAULT_SCENARIOS)
@@ -143,8 +163,8 @@ def run_scenarios(model_name, baseline, scenarios=None, fuel=None):
         rows.append(row)
         changed_inputs.append(changes)
 
-    predictions = predict_rows(model_name, rows)
-    baseline_prediction = float(predict_rows(model_name, [base])[0])
+    predictions = predict_rows(model_name, rows, pollutant)
+    baseline_prediction = float(predict_rows(model_name, [base], pollutant)[0])
 
     results = []
     for spec, row, changes, prediction in zip(specs, rows, changed_inputs, predictions):
