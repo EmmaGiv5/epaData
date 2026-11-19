@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 
-{% block title %}Analytical Dataset Builder | epaData{% endblock %}
-{% block header %}Analytical Dataset Builder{% endblock %}
+{% block title %}{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }} | epaData{% endblock %}
+{% block header %}{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }}{% endblock %}
 {% block head %}
     {% if analysis and analysis.chart_type == "map" and analysis.map_markers %}
         <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -11,17 +11,26 @@
 {% block content %}
 {% set selected = analysis.selected if analysis else request.args %}
 <section class="hero">
+    {% if show_results %}
     <div class="back-navigation">
-        <a class="button" href="{{ url_for('main.calculate') }}"> ←  Back To Calculations</a>
+        <a class="button" href="{{ url_for('main.analysis_builder', **request.args.to_dict()) }}">← Back To Analysis Inputs</a>
     </div>
-    <h1>Analytical Dataset Builder</h1>
+    {% else %}
+        <div class="back-navigation">
+            <a class="button" href="{{ url_for('main.calculate') }}"> ←  Back To Calculations</a>
+        </div>
+    {% endif %}
+    <h1>{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }}</h1>
     <p>
         Choose annual unit records or available state totals, review missing
         values and summary statistics, then choose a visualization. Selections
         are stored in the URL so an analysis can be reproduced.
     </p>
 
-    <form method="GET" action="{{ url_for('main.analysis_builder') }}">
+    {% if not show_results %}
+    <div class="card mb-4">
+        <div class="card-body">
+    <form method="GET" action="{{ url_for('main.analysis_builder_results') }}">
         <label for="source">Annual dataset</label>
         <select id="source" name="source">
             {% for source in form_options.sources %}
@@ -181,10 +190,14 @@
             Build Analysis
         </button>
     </form>
+        </div>
+    </div>
+    {% endif %}
 
-    {% if analysis_error %}
-        <p class="error" role="alert">{{ analysis_error }}</p>
-    {% elif analysis %}
+    {% if show_results %}
+        {% if analysis_error %}
+            <p class="error" role="alert">{{ analysis_error }}</p>
+        {% elif analysis %}
         <h2>Selected dataset</h2>
         <p>
             {{ analysis.summary.records }} {{ analysis.source_label }} records,
@@ -386,6 +399,9 @@
                 </tbody>
             </table>
         </div>
+        {% endif %}
+    {% elif analysis_error %}
+        <p class="error" role="alert">{{ analysis_error }}</p>
     {% endif %}
 </section>
 

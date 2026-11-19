@@ -15,7 +15,9 @@ Descriptive Statistics | epaData
     <h1>Descriptive Statistics</h1>
     <p>Summarize a numeric emissions variable, optionally grouped by a field.</p>
 
-    <form method="GET" action="{{ url_for('main.descriptive_stats') }}">
+    <div class="card mb-4">
+        <div class="card-body">
+    <form method="GET" action="{{ url_for('main.descriptive_stats_results') }}">
         <label for="dataset">Dataset:</label>
         <select id="dataset" name="dataset">
             <option value="annual_state"
@@ -94,58 +96,8 @@ Descriptive Statistics | epaData
             Calculate Statistics
         </button>
     </form>
-
-    {% if stats_error %}
-        <p class="error" role="alert">{{ stats_error }}</p>
-    {% endif %}
-
-    {% if stats %}
-        <h2>Results</h2>
-        <div style="overflow-x: auto;">
-            <table>
-                <thead>
-                    <tr>
-                        <th>Group</th>
-                        <th>Count</th>
-                        <th>Missing</th>
-                        <th>Minimum</th>
-                        <th>Maximum</th>
-                        <th>Mean</th>
-                        <th>Median</th>
-                        <th>Standard deviation (sample)</th>
-                        <th>Q1</th>
-                        <th>Q3</th>
-                        <th>IQR</th>
-                        {% for percentile in stats[0].percentiles %}
-                            <th>{{ percentile }}th percentile</th>
-                        {% endfor %}
-                    </tr>
-                </thead>
-                <tbody>
-                    {% for row in stats %}
-                        <tr>
-                            <td>{{ row.group or "All records" }}</td>
-                            <td>{{ row.count }}</td>
-                            <td>{{ row.missing_count }}</td>
-                            <td>{{ row.minimum if row.minimum is not none else "—" }}</td>
-                            <td>{{ row.maximum if row.maximum is not none else "—" }}</td>
-                            <td>{{ row.mean if row.mean is not none else "—" }}</td>
-                            <td>{{ row.median if row.median is not none else "—" }}</td>
-                            <td>{{ row.standard_deviation if row.standard_deviation is not none else "—" }}</td>
-                            <td>{{ row.q1 if row.q1 is not none else "—" }}</td>
-                            <td>{{ row.q3 if row.q3 is not none else "—" }}</td>
-                            <td>{{ row.iqr if row.iqr is not none else "—" }}</td>
-                            {% for value in row.percentiles.values() %}
-                                <td>{{ value if value is not none else "—" }}</td>
-                            {% endfor %}
-                        </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
         </div>
-    {% elif request.args %}
-        <p>No statistics were returned for the selected filters.</p>
-    {% endif %}
+    </div>
 </section>
 
 {% endblock %}

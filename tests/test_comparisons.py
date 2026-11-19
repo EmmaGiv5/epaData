@@ -202,11 +202,43 @@ class ComparisonServiceTests(unittest.TestCase):
 
     def test_comparison_route_renders_all_records_and_chart(self):
         response = self.app.test_client().get(
-            "/comparisons?dataset=annual_state&metric=co2_intensity"
+            "/comparisons/results?dataset=annual_state&metric=co2_intensity"
             "&group_by=&aggregation=mean&chart=line"
         )
 
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, "/comparisons/results")
         self.assertIn(b"All records", response.data)
         self.assertIn(b"comparisonChart", response.data)
         self.assertIn(b'type: "line"', response.data)
+        self.assertIn(
+            b'href="/comparisons?dataset=annual_state&amp;metric=co2_intensity'
+            b'&amp;group_by=&amp;aggregation=mean&amp;chart=line'
+            b'&amp;year_from=&amp;year_to=">\xe2\x86\x90 Back To Comparisons',
+            response.data,
+        )
+
+    def test_comparison_form_hides_results_until_submission(self):
+        response = self.app.test_client().get("/comparisons")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'action="/comparisons/results"', response.data)
+        self.assertIn(b"Compare", response.data)
+        self.assertNotIn(b"comparisonChart", response.data)
+        self.assertNotIn(b"Comparative Analysis Results", response.data)
+
+    def test_comparison_back_link_returns_to_prefilled_form(self):
+        response = self.app.test_client().get(
+            "/comparisons?dataset=annual_state&metric=co2_mass"
+            "&group_by=state&aggregation=sum&chart=bar&year_from=2023"
+            "&year_to=2024"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Compare", response.data)
+        self.assertNotIn(b"Comparative Analysis Results", response.data)
+        self.assertNotIn(b"comparisonChart", response.data)
+        self.assertRegex(
+            response.get_data(as_text=True),
+            r'<option value="co2_mass"\s+selected>',
+        )

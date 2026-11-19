@@ -21,7 +21,7 @@
             <!-- *** Can add a variable for the username HERE *** -->
             {% if session.get("user_id") %} 
 
-            <h1> Logged in with {{ session.get("user_email") }} </h1>        
+            <h1>Logged in as {{ session.get("user_name") or session.get("user_email") }}</h1>
 
             {% else %}
 

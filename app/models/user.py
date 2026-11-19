@@ -16,6 +16,11 @@ class User(db.Model):
         nullable=False
     )
 
+    name = db.Column(
+        db.String,
+        nullable=True
+    )
+
     password_hash = db.Column(
         db.String(256),
         nullable=False

@@ -31,6 +31,7 @@ import pandas as pd
 
 from sqlalchemy import (
     Integer,
+    inspect,
     MetaData,
     Table,
     cast,
@@ -113,6 +114,23 @@ from app.services.campd_service import (
 
 main_bp = Blueprint("main", __name__)
 
+
+@main_bp.before_app_request
+def refresh_user_session():
+    user_id = session.get("user_id")
+    if user_id is None:
+        return None
+
+    user = db.session.get(User, user_id)
+    if user is None:
+        session.clear()
+        return None
+
+    session["user_email"] = user.email
+    session["user_name"] = user.name
+    return None
+
+
 TRACI_EMISSIONS_COLUMNS = {
     "CARBON DIOXIDE": "CO2 Mass (short tons)",
     "SULFUR DIOXIDE": "SO2 Mass (short tons)",
@@ -192,11 +210,15 @@ def home():
 
 @main_bp.route("/visualize")
 def visualize():
-    return redirect(url_for("main.analysis_builder", **request.args.to_dict()))
+    return redirect(
+        url_for("main.analysis_builder_results", **request.args.to_dict())
+    )
 
 
+@main_bp.route("/analysis-builder/results", endpoint="analysis_builder_results")
 @main_bp.route("/analysis-builder")
 def analysis_builder():
+    show_results = request.endpoint == "main.analysis_builder_results"
     analysis = None
     analysis_error = None
     form_options = {
@@ -220,11 +242,12 @@ def analysis_builder():
         form_options = analysis_form_options(requested_source)
         if requested_source and requested_source != form_options["source_key"]:
             raise ValueError("The selected annual dataset is not available.")
-        analysis = build_analysis(
-            request.args,
-            form_options["options"],
-            source_key=form_options["source_key"],
-        )
+        if show_results:
+            analysis = build_analysis(
+                request.args,
+                form_options["options"],
+                source_key=form_options["source_key"],
+            )
     except (ValueError, TypeError) as exc:
         analysis_error = str(exc)
     except SQLAlchemyError:
@@ -238,6 +261,7 @@ def analysis_builder():
         analysis=analysis,
         analysis_error=analysis_error,
         form_options=form_options,
+        show_results=show_results,
     )
 
 
@@ -309,6 +333,11 @@ def calculate():
 
 
 @main_bp.route("/factored-calculations", methods=["GET", "POST"])
+@main_bp.route(
+    "/factored-calculations/results",
+    methods=["POST"],
+    endpoint="factored_calculations_results",
+)
 def factored_calculations():
     states = []
     years = []
@@ -316,6 +345,7 @@ def factored_calculations():
     units = []
     fuels = []
     calc_state = ""
+    calc_year = ""
     calc_year_from = ""
     calc_year_to = ""
     calc_facility_id = ""
@@ -326,6 +356,13 @@ def factored_calculations():
     calc_error = None
     calc_submitted = request.method == "POST"
     has_unit_records = False
+
+    if not calc_submitted:
+        calc_state = request.args.get("state", "").strip()
+        calc_year = request.args.get(
+            "year",
+            request.args.get("year_from", ""),
+        ).strip()
 
     try:
         joined_records = db.session.query(
@@ -341,18 +378,21 @@ def factored_calculations():
         )
         has_unit_records = joined_records.first() is not None
         fallback_table = None
+        unit_states = set()
+        fallback_states = set()
         if has_unit_records:
-            states = [
+            unit_states = {
                 row[0] for row in joined_records.with_entities(
                     Facility.state
                 ).filter(
                     Facility.state.isnot(None)
                 ).distinct().order_by(Facility.state).all()
-            ]
+            }
             years = [
-                row[0] for row in joined_records.with_entities(
+                int(row[0]) for row in joined_records.with_entities(
                     AnnualRecord.reporting_year
                 ).distinct().order_by(AnnualRecord.reporting_year.desc()).all()
+                if int(row[0]) != 2026
             ]
             facilities = [
                 {"id": row[0], "name": row[1], "state": row[2]}
@@ -385,7 +425,9 @@ def factored_calculations():
                     Unit.primary_fuel.isnot(None)
                 ).distinct().order_by(Unit.primary_fuel).all()
             ]
-        else:
+        if not has_unit_records or inspect(db.engine).has_table(
+            "calc_data_annual"
+        ):
             fallback_table = Table(
                 "calc_data_annual",
                 MetaData(),
@@ -404,25 +446,37 @@ def factored_calculations():
                     "The calc_data_annual table is missing required columns: "
                     + ", ".join(missing_columns)
                 )
-            states = [
+            fallback_states = {
                 row[0] for row in db.session.execute(
                     select(fallback_table.c["State"])
                     .where(fallback_table.c["State"].is_not(None))
                     .distinct()
                     .order_by(fallback_table.c["State"])
                 ).all()
-            ]
-            years = [
+            }
+            fallback_years = [
                 int(row[0]) for row in db.session.execute(
                     select(fallback_table.c["Year"])
                     .where(fallback_table.c["Year"].is_not(None))
                     .distinct()
                     .order_by(fallback_table.c["Year"].desc())
                 ).all()
+                if int(row[0]) != 2026
             ]
+            years = sorted(
+                set(years).union(fallback_years),
+                reverse=True,
+            )
+        states = sorted(unit_states.union(fallback_states))
+        if not has_unit_records:
+            years = fallback_years
 
         if request.method == "POST":
             calc_state = request.form.get("state", "").strip()
+            calc_year = request.form.get(
+                "year",
+                request.form.get("year_from", ""),
+            ).strip()
             calc_year_from = request.form.get(
                 "year_from",
                 request.form.get("year", ""),
@@ -438,7 +492,11 @@ def factored_calculations():
 
             if calc_state and calc_state not in states:
                 raise ValueError("Choose a state available in the annual data.")
-            if not has_unit_records and (
+            use_fallback_records = (
+                not has_unit_records
+                or (calc_state and calc_state not in unit_states)
+            )
+            if use_fallback_records and (
                 calc_facility_id or calc_unit_id or calc_fuel
             ):
                 raise ValueError(
@@ -457,7 +515,7 @@ def factored_calculations():
                 raise ValueError("Choose a fuel available in the annual records.")
             allowed_groups = (
                 ("state", "facility", "unit", "fuel")
-                if has_unit_records
+                if not use_fallback_records
                 else ("state",)
             )
             if calc_group_by not in allowed_groups:
@@ -481,7 +539,65 @@ def factored_calculations():
 
             factors_by_category = _read_traci_factors()
             groups = {}
-            if has_unit_records:
+
+            def add_fallback_groups(state_filter=None):
+                selections = [
+                    fallback_table.c["State"].label("state"),
+                    fallback_table.c["Year"].label("year"),
+                    *[
+                        func.sum(fallback_table.c[column]).label(substance)
+                        for substance, column in TRACI_EMISSIONS_COLUMNS.items()
+                    ],
+                ]
+                has_gross_column = "Gross Load (MWh)" in fallback_table.c
+                if has_gross_column:
+                    selections.append(
+                        func.sum(
+                            fallback_table.c["Gross Load (MWh)"]
+                        ).label("gross_load")
+                    )
+                fallback_query = select(*selections).group_by(
+                    fallback_table.c["State"],
+                    fallback_table.c["Year"],
+                ).where(fallback_table.c["Year"].is_not(None))
+                if state_filter is not None:
+                    fallback_query = fallback_query.where(
+                        fallback_table.c["State"].in_(state_filter)
+                    )
+                if calc_year_from:
+                    fallback_query = fallback_query.where(
+                        fallback_table.c["Year"] >= int(calc_year_from)
+                    )
+                if calc_year_to:
+                    fallback_query = fallback_query.where(
+                        fallback_table.c["Year"] <= int(calc_year_to)
+                    )
+                for emission_group in db.session.execute(
+                    fallback_query
+                ).mappings():
+                    label = emission_group["state"] or "(Missing state)"
+                    group_key = (label, int(emission_group["year"]))
+                    bucket = groups.setdefault(group_key, {
+                        "states": {emission_group["state"] or ""},
+                        "emissions": {},
+                        "gross_load": 0.0,
+                        "has_gross_load": False,
+                    })
+                    for substance in TRACI_EMISSIONS_COLUMNS:
+                        mass = emission_group[substance]
+                        if mass is not None and math.isfinite(float(mass)):
+                            bucket["emissions"][substance] = float(mass)
+                    if (
+                        has_gross_column
+                        and emission_group["gross_load"] is not None
+                        and math.isfinite(float(emission_group["gross_load"]))
+                    ):
+                        bucket["gross_load"] = float(
+                            emission_group["gross_load"]
+                        )
+                        bucket["has_gross_load"] = True
+
+            if not use_fallback_records:
                 query = joined_records
                 if calc_state:
                     query = query.filter(Facility.state == calc_state)
@@ -547,62 +663,18 @@ def factored_calculations():
                         if math.isfinite(gross_load):
                             bucket["gross_load"] += gross_load
                             bucket["has_gross_load"] = True
+                if (
+                    fallback_table is not None
+                    and calc_group_by == "state"
+                    and not calc_facility_id
+                    and not calc_unit_id
+                    and not calc_fuel
+                ):
+                    fallback_only_states = fallback_states - unit_states
+                    if fallback_only_states:
+                        add_fallback_groups(fallback_only_states)
             else:
-                selections = [
-                    fallback_table.c["State"].label("state"),
-                    fallback_table.c["Year"].label("year"),
-                    *[
-                        func.sum(fallback_table.c[column]).label(substance)
-                        for substance, column in TRACI_EMISSIONS_COLUMNS.items()
-                    ],
-                ]
-                has_gross_column = "Gross Load (MWh)" in fallback_table.c
-                if has_gross_column:
-                    selections.append(
-                        func.sum(
-                            fallback_table.c["Gross Load (MWh)"]
-                        ).label("gross_load")
-                    )
-                fallback_query = select(*selections).group_by(
-                    fallback_table.c["State"],
-                    fallback_table.c["Year"],
-                ).where(fallback_table.c["Year"].is_not(None))
-                if calc_state:
-                    fallback_query = fallback_query.where(
-                        fallback_table.c["State"] == calc_state
-                    )
-                if calc_year_from:
-                    fallback_query = fallback_query.where(
-                        fallback_table.c["Year"] >= int(calc_year_from)
-                    )
-                if calc_year_to:
-                    fallback_query = fallback_query.where(
-                        fallback_table.c["Year"] <= int(calc_year_to)
-                    )
-                for emission_group in db.session.execute(
-                    fallback_query
-                ).mappings():
-                    label = emission_group["state"] or "(Missing state)"
-                    group_key = (label, int(emission_group["year"]))
-                    bucket = groups.setdefault(group_key, {
-                        "states": {emission_group["state"] or ""},
-                        "emissions": {},
-                        "gross_load": 0.0,
-                        "has_gross_load": False,
-                    })
-                    for substance in TRACI_EMISSIONS_COLUMNS:
-                        mass = emission_group[substance]
-                        if mass is not None and math.isfinite(float(mass)):
-                            bucket["emissions"][substance] = float(mass)
-                    if (
-                        has_gross_column
-                        and emission_group["gross_load"] is not None
-                        and math.isfinite(float(emission_group["gross_load"]))
-                    ):
-                        bucket["gross_load"] = float(
-                            emission_group["gross_load"]
-                        )
-                        bucket["has_gross_load"] = True
+                add_fallback_groups({calc_state} if calc_state else None)
 
             for (group_label, reporting_year), bucket in sorted(
                 groups.items(),
@@ -662,13 +734,18 @@ def factored_calculations():
         calc_error = str(exc)
 
     return render_template(
-        "factored_calculations.html",
+        (
+            "factored_calculations_results.html"
+            if calc_submitted
+            else "factored_calculations.html"
+        ),
         states=states,
         years=years,
         facilities=facilities,
         units=units,
         fuels=fuels,
         calc_state=calc_state,
+        calc_year=calc_year,
         calc_year_from=calc_year_from,
         calc_year_to=calc_year_to,
         calc_facility_id=calc_facility_id,
@@ -682,7 +759,11 @@ def factored_calculations():
     )
 
 
-@main_bp.route("/descriptive-stats")
+@main_bp.route(
+    "/descriptive-stats/results",
+    endpoint="descriptive_stats_results",
+)
+@main_bp.route("/descriptive-stats", endpoint="descriptive_stats")
 def descriptive_stats():
     dataset_key = request.args.get("dataset", "annual_state").strip()
     variable = request.args.get("variable", "gross_load").strip()
@@ -712,6 +793,15 @@ def descriptive_stats():
     selected_variable = variable or "gross_load"
     stats = []
     stats_error = None
+
+    if request.endpoint == "main.descriptive_stats":
+        return render_template(
+            "descriptive_stats.html",
+            selected_dataset=selected_dataset,
+            selected_variable=selected_variable,
+            selected_group_by=group_by,
+            selected_percentiles=selected_percentiles,
+        )
 
     try:
         if selected_dataset not in datasets:
@@ -869,7 +959,7 @@ def descriptive_stats():
         )
 
     return render_template(
-        "descriptive_stats.html",
+        "descriptive_stats_results.html",
         selected_dataset=selected_dataset,
         selected_variable=selected_variable,
         selected_group_by=group_by,
@@ -878,7 +968,8 @@ def descriptive_stats():
         stats_error=stats_error,
     )
 
-@main_bp.route("/comparisons")
+@main_bp.route("/comparisons/results", endpoint="comparisons_results")
+@main_bp.route("/comparisons", endpoint="comparisons")
 def comparisons():
     requested_dataset_key = request.args.get("dataset", "annual_state").strip()
     dataset_key = (
@@ -952,7 +1043,7 @@ def comparisons():
         if year_from is not None and year_to is not None and year_from > year_to:
             raise ValueError("The starting year cannot exceed the ending year.")
 
-        if metric_key:
+        if metric_key and request.endpoint == "main.comparisons_results":
             result = build_comparison(
                 dataset_key=dataset_key,
                 metric_key=metric_key,
@@ -980,8 +1071,19 @@ def comparisons():
             "and the selected dataset tables."
         )
 
+    if (
+        request.endpoint == "main.comparisons_results"
+        and not request.args
+        and comparison_error is None
+    ):
+        comparison_error = "Submit the comparison form to calculate results."
+
     return render_template(
-        "comparisons.html",
+        (
+            "comparisons_results.html"
+            if request.endpoint == "main.comparisons_results"
+            else "comparisons.html"
+        ),
         datasets=datasets,
         available_metrics=available_metrics,
         available_groups=available_groups,
@@ -1014,6 +1116,7 @@ def login():
 
             session["user_id"] = user.id
             session["user_email"] = user.email
+            session["user_name"] = user.name
 
             flash("Login successful!", "success")
 

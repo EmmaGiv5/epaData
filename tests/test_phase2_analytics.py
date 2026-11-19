@@ -5,7 +5,7 @@ from flask import Flask
 from sqlalchemy import text
 
 from app import db
-from app.models import AnnualRecord, Dataset, Facility, Unit
+from app.models import AnnualRecord, Dataset, Facility, Unit, User
 from app.routes.download import download_bp
 from app.routes.explorer import explorer_bp
 from app.routes.main import (
@@ -225,7 +225,7 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         self.assertAlmostEqual(result["rows"][0]["co2_intensity"], 0.2)
 
         response = self.app.test_client().get(
-            "/analysis-builder?source=state_annual&year_from=2024"
+            "/analysis-builder/results?source=state_annual&year_from=2024"
             "&year_to=2024&variable=co2_intensity&group_by=state"
         )
         self.assertEqual(response.status_code, 200)
@@ -234,7 +234,7 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
 
     def test_builder_page_renders_summary_statistics_and_selected_chart(self):
         response = self.app.test_client().get(
-            "/analysis-builder?state=KY&variable=co2_mass"
+            "/analysis-builder/results?state=KY&variable=co2_mass"
             "&group_by=year&chart=box"
         )
 
@@ -245,6 +245,36 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         self.assertIn("Year-over-year change", html)
         self.assertIn("Analysis Builder", html)
         self.assertIn("2024", html)
+
+    def test_analysis_form_hides_results_until_submission(self):
+        response = self.app.test_client().get(
+            "/analysis-builder?state=KY&chart=box"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'action="/analysis-builder/results"', response.data)
+        self.assertIn(b"Build Analysis", response.data)
+        self.assertNotIn(b"Selected dataset", response.data)
+        self.assertNotIn(b"analysisChart", response.data)
+
+    def test_analysis_results_back_link_preserves_selected_inputs(self):
+        response = self.app.test_client().get(
+            "/analysis-builder/results?state=KY&chart=box"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            b'href="/analysis-builder?state=KY&amp;chart=box"',
+            response.data,
+        )
+        input_response = self.app.test_client().get(
+            "/analysis-builder?state=KY&chart=box"
+        )
+        self.assertNotIn(b"Selected dataset", input_response.data)
+        self.assertRegex(
+            input_response.get_data(as_text=True),
+            r'<option value="box"\s+selected>',
+        )
 
     def test_calculation_pages_link_back_to_calculations_menu(self):
         db.session.execute(text(
@@ -269,6 +299,93 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
                     b'href="/calculate"> \xe2\x86\x90  Back To Calculations',
                     response.data,
                 )
+                if path == "/descriptive-stats":
+                    self.assertIn(b"Calculate Statistics", response.data)
+                    self.assertNotIn(b"Minimum", response.data)
+                elif path == "/factored-calculations":
+                    self.assertIn(b"Calculate Environmental Impacts", response.data)
+                    self.assertIn(
+                        b'action="/factored-calculations/results"',
+                        response.data,
+                    )
+                    self.assertNotIn(b"factoredChart", response.data)
+                elif path == "/comparisons":
+                    self.assertIn(b"Compare", response.data)
+                    self.assertNotIn(b"comparisonChart", response.data)
+
+    def test_login_greeting_uses_user_name(self):
+        user = User(email="name@example.com", name="Taylor Example")
+        user.set_password("test-password")
+        db.session.add(user)
+        db.session.commit()
+
+        response = self.app.test_client().post(
+            "/login",
+            data={"email": "name@example.com", "password": "test-password"},
+            follow_redirects=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Logged in as Taylor Example", response.data)
+        self.assertNotIn(b"Logged in as name@example.com", response.data)
+
+    def test_existing_session_refreshes_user_name_from_database(self):
+        user = User(email="name@example.com", name="Taylor Example")
+        user.set_password("test-password")
+        db.session.add(user)
+        db.session.commit()
+
+        client = self.app.test_client()
+        with client.session_transaction() as user_session:
+            user_session["user_id"] = user.id
+            user_session["user_email"] = user.email
+            user_session["user_name"] = user.email
+
+        response = client.get("/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Logged in as Taylor Example", response.data)
+        self.assertNotIn(b"Logged in as name@example.com", response.data)
+
+    def test_descriptive_stats_renders_results_on_separate_view(self):
+        db.session.execute(text(
+            'CREATE TABLE calc_data_annual ('
+            '"State" TEXT, "Year" INTEGER, '
+            '"CO2 Mass (short tons)" REAL)'
+        ))
+        db.session.execute(text(
+            'INSERT INTO calc_data_annual '
+            '("State", "Year", "CO2 Mass (short tons)") '
+            'VALUES ("KY", 2024, 20), ("TN", 2024, 40)'
+        ))
+        db.session.commit()
+
+        response = self.app.test_client().get(
+            "/descriptive-stats/results?dataset=annual_state&variable=co2_mass"
+        )
+
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, "/descriptive-stats/results")
+        self.assertIn("Descriptive Statistics Results", html)
+        self.assertIn(
+            'href="/descriptive-stats?dataset=annual_state&amp;'
+            'variable=co2_mass&amp;group_by=&amp;percentiles="',
+            html,
+        )
+        self.assertNotIn('id="dataset"', html)
+        self.assertIn("30.0", html)
+
+        input_response = self.app.test_client().get(
+            "/descriptive-stats?dataset=annual_state&variable=co2_mass"
+            "&group_by=state&percentiles=90"
+        )
+        self.assertNotIn(b"Descriptive Statistics Results", input_response.data)
+        self.assertRegex(
+            input_response.get_data(as_text=True),
+            r'<option value="co2_mass"\s+selected>',
+        )
+        self.assertIn(b'value="90"', input_response.data)
 
     def test_builder_renders_each_visualization_mode(self):
         client = self.app.test_client()
@@ -284,7 +401,7 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         ):
             with self.subTest(chart=chart_type):
                 response = client.get(
-                    f"/analysis-builder?state=KY&chart={chart_type}"
+                    f"/analysis-builder/results?state=KY&chart={chart_type}"
                 )
                 self.assertEqual(response.status_code, 200)
                 self.assertIn(chart_type.encode(), response.data)
@@ -368,6 +485,126 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(b"TRACI 2.2", response.data)
         self.assertIn(b"2024", response.data)
+        self.assertIn(
+            b'href="/factored-calculations?state=KY&amp;year=2024">'
+            b'\xe2\x86\x90 Back To Factored Calculations',
+            response.data,
+        )
+
+    def test_factored_form_submission_uses_results_route(self):
+        client = self.app.test_client()
+        response = client.post(
+            "/factored-calculations/results",
+            data={
+                "state": "KY",
+                "year_from": "2024",
+                "year_to": "2024",
+                "group_by": "state",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.request.path, "/factored-calculations/results")
+        self.assertIn(b"TRACI 2.2 Environmental Impact Results", response.data)
+        self.assertIn(
+            b'href="/factored-calculations?state=KY&amp;year=2024">'
+            b'\xe2\x86\x90 Back To Factored Calculations',
+            response.data,
+        )
+        input_response = client.get(
+            "/factored-calculations?state=KY&year=2024"
+        )
+        self.assertRegex(
+            input_response.get_data(as_text=True),
+            r'<option value="KY"\s+selected>',
+        )
+        self.assertRegex(
+            input_response.get_data(as_text=True),
+            r'<option value="2024"\s+selected>',
+        )
+
+    def test_traci_calculations_include_states_only_in_annual_state_totals(self):
+        db.session.execute(text(
+            'CREATE TABLE calc_data_annual ('
+            '"State" TEXT, "Year" INTEGER, '
+            '"Gross Load (MWh)" REAL, '
+            '"CO2 Mass (short tons)" REAL, '
+            '"SO2 Mass (short tons)" REAL, '
+            '"NOx Mass (short tons)" REAL)'
+        ))
+        db.session.execute(text(
+            'INSERT INTO calc_data_annual '
+            '("State", "Year", "Gross Load (MWh)", '
+            '"CO2 Mass (short tons)", "SO2 Mass (short tons)", '
+            '"NOx Mass (short tons)") '
+            'VALUES ("TN", 2024, 100, 2, 1, 1), '
+            '("TN", 2026, 100, 2, 1, 1)'
+        ))
+        db.session.commit()
+
+        client = self.app.test_client()
+        form_response = client.get("/factored-calculations")
+        self.assertEqual(form_response.status_code, 200)
+        self.assertNotRegex(
+            form_response.get_data(as_text=True),
+            r'<option value="2026"\s*>',
+        )
+        self.assertRegex(
+            form_response.get_data(as_text=True),
+            r'<option value="TN"\s*>',
+        )
+
+        invalid_year_response = client.post(
+            "/factored-calculations/results",
+            data={"state": "TN", "year": "2026"},
+        )
+        self.assertIn(
+            b"Choose a starting year available in the annual records.",
+            invalid_year_response.data,
+        )
+
+        results_response = client.post(
+            "/factored-calculations/results",
+            data={"state": "TN", "year": "2024"},
+        )
+        self.assertEqual(results_response.status_code, 200)
+        self.assertIn(b"<td>TN</td>", results_response.data)
+        self.assertIn(b"Global Climate Air", results_response.data)
+
+        all_states_response = client.post(
+            "/factored-calculations/results",
+            data={"year": "2024"},
+        )
+        self.assertEqual(all_states_response.status_code, 200)
+        self.assertIn(b"<td>KY</td>", all_states_response.data)
+        self.assertIn(b"<td>TN</td>", all_states_response.data)
+
+    def test_traci_year_options_omit_2026_from_unit_records(self):
+        db.session.add(AnnualRecord(
+            unit_id=self.coal_unit_id,
+            reporting_year=2026,
+            gross_load=100,
+            co2_mass=10,
+            so2_mass=1,
+            nox_mass=1,
+        ))
+        db.session.commit()
+
+        client = self.app.test_client()
+        form_response = client.get("/factored-calculations")
+        self.assertNotRegex(
+            form_response.get_data(as_text=True),
+            r'<option value="2026"\s*>',
+        )
+
+        invalid_year_response = client.post(
+            "/factored-calculations/results",
+            data={"state": "KY", "year": "2026"},
+        )
+        self.assertIn(
+            b"Choose a starting year available in the annual records.",
+            invalid_year_response.data,
+        )
 
     def test_traci_calculation_supports_state_level_annual_table(self):
         AnnualRecord.query.delete()
