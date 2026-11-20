@@ -339,6 +339,8 @@ def calculate():
     endpoint="factored_calculations_results",
 )
 def factored_calculations():
+
+
     states = []
     years = []
     facilities = []
@@ -353,9 +355,11 @@ def factored_calculations():
     calc_fuel = ""
     calc_group_by = "state"
     calc_results = []
-    calc_error = None
+    calc_state = ""
+    calc_year = ""
     calc_submitted = request.method == "POST"
-    has_unit_records = False
+    calc_error = None
+
 
     if not calc_submitted:
         calc_state = request.args.get("state", "").strip()
@@ -365,16 +369,10 @@ def factored_calculations():
         ).strip()
 
     try:
-        joined_records = db.session.query(
-            AnnualRecord,
-            Unit,
-            Facility,
-        ).join(
-            Unit,
-            AnnualRecord.unit_id == Unit.id,
-        ).join(
-            Facility,
-            Unit.facility_id == Facility.id,
+        annual_data = Table(
+            "calc_data_annual",
+            MetaData(),
+            autoload_with=db.engine,
         )
         has_unit_records = joined_records.first() is not None
         fallback_table = None
@@ -618,22 +616,6 @@ def factored_calculations():
                         AnnualRecord.reporting_year <= int(calc_year_to)
                     )
 
-                for record, unit, facility in query.all():
-                    if calc_group_by == "state":
-                        label = facility.state or "(Missing state)"
-                    elif calc_group_by == "facility":
-                        label = (
-                            f"{facility.facility_name} "
-                            f"({facility.epa_facility_id})"
-                        )
-                    elif calc_group_by == "unit":
-                        label = (
-                            f"{facility.facility_name} "
-                            f"({facility.epa_facility_id}) "
-                            f"— Unit {unit.epa_unit_id}"
-                        )
-                    else:
-                        label = unit.primary_fuel or "(Missing fuel)"
 
                     group_key = (label, record.reporting_year)
                     bucket = groups.setdefault(group_key, {
@@ -676,62 +658,69 @@ def factored_calculations():
             else:
                 add_fallback_groups({calc_state} if calc_state else None)
 
-            for (group_label, reporting_year), bucket in sorted(
-                groups.items(),
-                key=lambda item: (item[0][0].casefold(), item[0][1]),
-            ):
                 for category, category_factors in factors_by_category.items():
+
+
                     impact_value = 0.0
-                    factor_details = []
+                    contributing_substances = []
+
+
                     for substance, factor in category_factors.items():
-                        mass = bucket["emissions"].get(substance)
+
+
+                        mass = group[substance]
+
+
                         if mass is None:
                             continue
-                        impact_value += (
-                            mass * SHORT_TON_TO_KILOGRAMS * factor
-                        )
-                        factor_details.append({
-                            "substance": substance,
-                            "mass_short_tons": mass,
-                            "factor": factor,
-                        })
-                    if not factor_details:
+
+
+                        mass_kg = float(mass) * SHORT_TON_TO_KILOGRAMS
+
+
+                        impact_value += mass_kg * factor
+
+
+                        contributing_substances.append(substance)
+
+
+                    if not contributing_substances:
                         continue
 
-                    impact_unit = _traci_impact_unit(category)
+
+                    unit_start = category.find("(")
+                    unit_end = category.rfind(")")
+
+
+                    impact_unit = (
+                        category[unit_start + 1:unit_end]
+                        if unit_start >= 0 and unit_end > unit_start
+                        else ""
+                    )
+
+
                     calc_results.append({
-                        "state": (
-                            next(iter(bucket["states"]))
-                            if len(bucket["states"]) == 1
-                            else "Multiple"
-                        ),
-                        "group": group_label,
-                        "year": reporting_year,
+                        "state": group["state"],
+                        "year": group["year"],
                         "category": category.split(" (", 1)[0],
                         "value": impact_value,
-                        "intensity": (
-                            impact_value / bucket["gross_load"]
-                            if bucket["has_gross_load"]
-                            and bucket["gross_load"] > 0
-                            else None
-                        ),
                         "unit": impact_unit,
                         "substances": ", ".join(
-                            item["substance"] for item in factor_details
+                            contributing_substances
                         ),
-                        "factors": factor_details,
-                        "version": "TRACI 2.2",
                     })
 
-    except SQLAlchemyError:
-        current_app.logger.exception("Unable to load TRACI calculation data")
-        calc_error = (
-            "Could not load annual CAMPD records. Verify the database "
-            "connection and that annual records are available."
+
+    except (SQLAlchemyError, OSError, ValueError) as exc:
+
+
+        current_app.logger.exception(
+            "Factored calculation failed"
         )
-    except (OSError, ValueError, TypeError) as exc:
-        current_app.logger.exception("Unable to calculate TRACI impacts")
+
+
         calc_error = str(exc)
+
 
     return render_template(
         (
@@ -741,9 +730,6 @@ def factored_calculations():
         ),
         states=states,
         years=years,
-        facilities=facilities,
-        units=units,
-        fuels=fuels,
         calc_state=calc_state,
         calc_year=calc_year,
         calc_year_from=calc_year_from,
@@ -753,9 +739,8 @@ def factored_calculations():
         calc_fuel=calc_fuel,
         calc_group_by=calc_group_by,
         calc_results=calc_results,
-        calc_error=calc_error,
         calc_submitted=calc_submitted,
-        has_unit_records=has_unit_records,
+        calc_error=calc_error,
     )
 
 
@@ -763,6 +748,28 @@ def factored_calculations():
     "/descriptive-stats/results",
     endpoint="descriptive_stats_results",
 )
+@main_bp.route("/descriptive-stats", endpoint="descriptive_stats")
+@main_bp.route("/check-calc-columns")
+def check_calc_columns():
+
+
+    annual_data = Table(
+        "calc_data_annual",
+        MetaData(),
+        autoload_with=db.engine
+    )
+
+
+    columns = list(annual_data.c.keys())
+
+
+    return {
+        "table": "calc_data_annual",
+        "columns": columns
+    }
+
+
+
 @main_bp.route("/descriptive-stats", endpoint="descriptive_stats")
 def descriptive_stats():
     dataset_key = request.args.get("dataset", "annual_state").strip()
