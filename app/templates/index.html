@@ -65,9 +65,11 @@ Home | epaData
         <a class="button" href="{{ url_for('explorer.explorer') }}"> 
             Data Explorer 
         </a> 
-        <a class="button" href="{{ url_for('main.upload') }}"> 
-            Upload Data 
-        </a> 
+        {% if session.get("user_type") in ("facility_managers", "gov_reg_personnel") %}
+            <a class="button" href="{{ url_for('main.upload') }}">
+                Upload Data
+            </a>
+        {% endif %}
         <a class="button" href="{{ url_for('download.download_page') }}"> 
             Data Download 
         </a> 
@@ -109,13 +111,15 @@ Home | epaData
             </p>
         </div>
 
-        <div class="feature-card">
-            <h3>Data Upload</h3>
-            <p>
-                Upload CSV and Excel files and
-                validate their contents.
-            </p>
-        </div>
+        {% if session.get("user_type") in ("facility_managers", "gov_reg_personnel") %}
+            <div class="feature-card">
+                <h3>Data Upload</h3>
+                <p>
+                    Upload CSV and Excel files and
+                    validate their contents.
+                </p>
+            </div>
+        {% endif %}
 
         <div class="feature-card">
             <h3>Data Download</h3>

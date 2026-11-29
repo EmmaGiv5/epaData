@@ -278,8 +278,9 @@ def build_comparison(
     baseline,
     year_from,
     year_to,
+    states=None,
 ):
-    """Return all group summaries and comparisons for a dataset and metric."""
+    """Return group summaries for a dataset and metric."""
     metadata = MetaData()
     if dataset_key == "unit_annual":
         from_clause, data_columns, group_fields, year_expression = (
@@ -335,6 +336,9 @@ def build_comparison(
         ))
 
     query = select(*selections).select_from(from_clause)
+    state_column = group_fields.get("state")
+    if states and state_column is not None:
+        query = query.where(state_column.in_(states))
     if year_from is not None:
         query = query.where(year_expression >= year_from)
     if year_to is not None:
@@ -433,6 +437,34 @@ def build_comparison(
         "dataset_label": DATASETS[dataset_key]["label"],
         "metric_label": metric["label"],
     }
+
+
+def comparison_states(dataset_key):
+    """Return the states available for filtering in a comparison dataset."""
+    metadata = MetaData()
+    if dataset_key == "unit_annual":
+        from_clause, _, group_fields, _ = _unit_data_source(metadata)
+    else:
+        from_clause, _, group_fields, _ = _external_data_source(
+            dataset_key,
+            metadata,
+        )
+    state_column = group_fields.get("state")
+    if state_column is None:
+        return []
+
+    rows = db.session.execute(
+        select(state_column)
+        .select_from(from_clause)
+        .where(state_column.isnot(None))
+        .distinct()
+        .order_by(state_column)
+    ).scalars()
+    return [
+        str(value)
+        for value in rows
+        if str(value).strip()
+    ]
 
 
 def comparison_options(dataset_key):

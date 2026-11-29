@@ -23,7 +23,7 @@ import csv
 import io
 import math
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +44,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from flask import (
     Blueprint,
+    abort,
     current_app,
     flash,
     redirect,
@@ -66,6 +67,7 @@ from app.services.comparison_service import (
     build_comparison,
     comparison_metrics,
     comparison_options,
+    comparison_states,
 )
 
 from app import db
@@ -77,6 +79,7 @@ from app.models import (
     UploadedFile,
     DataProvenance,
     #dataset,
+    USER_TYPE_LABELS,
     User,
 )
 
@@ -128,6 +131,7 @@ def refresh_user_session():
 
     session["user_email"] = user.email
     session["user_name"] = user.name
+    session["user_type"] = user.user_type
     return None
 
 
@@ -210,8 +214,41 @@ def home():
 
 @main_bp.route("/visualize")
 def visualize():
-    return redirect(
-        url_for("main.analysis_builder_results", **request.args.to_dict())
+    function_key = request.args.get("function", "").strip()
+    back_url = request.args.get("back", "").strip()
+    if not back_url.startswith("/") or back_url.startswith("//"):
+        back_url = url_for("main.calculate")
+    functions = {
+        "analysis-builder": {
+            "name": "Analysis Builder",
+            "endpoint": "main.analysis_builder",
+            "description": (
+                "Filter annual records and choose a chart for the selected "
+                "analysis data."
+            ),
+        },
+        "descriptive-stats": {
+            "name": "Descriptive Statistics",
+            "endpoint": "main.descriptive_stats",
+            "description": (
+                "Review grouped summaries and distributions for a numeric "
+                "emissions variable."
+            ),
+        },
+    }
+    selected = functions.get(function_key)
+    if selected is None:
+        return redirect(url_for("main.calculate"))
+    return render_template(
+        "visualize.html",
+        function_name=selected["name"],
+        function_description=selected["description"],
+        back_url=(
+            back_url
+            if back_url != url_for("main.calculate")
+            else url_for(selected["endpoint"])
+        ),
+        calculations_url=url_for("main.calculate"),
     )
 
 
@@ -359,6 +396,7 @@ def factored_calculations():
     calc_year = ""
     calc_submitted = request.method == "POST"
     calc_error = None
+    calc_state_only = False
 
 
     if not calc_submitted:
@@ -369,15 +407,16 @@ def factored_calculations():
         ).strip()
 
     try:
-        annual_data = Table(
-            "calc_data_annual",
-            MetaData(),
-            autoload_with=db.engine,
+        joined_records = (
+            db.session.query(AnnualRecord)
+            .join(Unit, AnnualRecord.unit_id == Unit.id)
+            .join(Facility, Unit.facility_id == Facility.id)
         )
         has_unit_records = joined_records.first() is not None
         fallback_table = None
         unit_states = set()
         fallback_states = set()
+        fallback_years = []
         if has_unit_records:
             unit_states = {
                 row[0] for row in joined_records.with_entities(
@@ -423,9 +462,7 @@ def factored_calculations():
                     Unit.primary_fuel.isnot(None)
                 ).distinct().order_by(Unit.primary_fuel).all()
             ]
-        if not has_unit_records or inspect(db.engine).has_table(
-            "calc_data_annual"
-        ):
+        if inspect(db.engine).has_table("calc_data_annual"):
             fallback_table = Table(
                 "calc_data_annual",
                 MetaData(),
@@ -494,6 +531,7 @@ def factored_calculations():
                 not has_unit_records
                 or (calc_state and calc_state not in unit_states)
             )
+            calc_state_only = use_fallback_records
             if use_fallback_records and (
                 calc_facility_id or calc_unit_id or calc_fuel
             ):
@@ -616,6 +654,19 @@ def factored_calculations():
                         AnnualRecord.reporting_year <= int(calc_year_to)
                     )
 
+                for record, facility, unit in query.with_entities(
+                    AnnualRecord,
+                    Facility,
+                    Unit,
+                ).all():
+                    if calc_group_by == "facility":
+                        label = facility.facility_name or "(Missing facility)"
+                    elif calc_group_by == "unit":
+                        label = f"{facility.facility_name} — Unit {unit.epa_unit_id}"
+                    elif calc_group_by == "fuel":
+                        label = unit.primary_fuel or "(Missing fuel)"
+                    else:
+                        label = facility.state or "(Missing state)"
 
                     group_key = (label, record.reporting_year)
                     bucket = groups.setdefault(group_key, {
@@ -658,56 +709,42 @@ def factored_calculations():
             else:
                 add_fallback_groups({calc_state} if calc_state else None)
 
+            for (group_label, group_year), bucket in groups.items():
+                state_label = next(
+                    iter(bucket["states"]),
+                    "",
+                ) or group_label
                 for category, category_factors in factors_by_category.items():
-
-
                     impact_value = 0.0
                     contributing_substances = []
-
-
                     for substance, factor in category_factors.items():
-
-
-                        mass = group[substance]
-
-
+                        mass = bucket["emissions"].get(substance)
                         if mass is None:
                             continue
-
-
                         mass_kg = float(mass) * SHORT_TON_TO_KILOGRAMS
-
-
                         impact_value += mass_kg * factor
-
-
                         contributing_substances.append(substance)
-
-
                     if not contributing_substances:
                         continue
-
-
                     unit_start = category.find("(")
                     unit_end = category.rfind(")")
-
-
                     impact_unit = (
                         category[unit_start + 1:unit_end]
                         if unit_start >= 0 and unit_end > unit_start
                         else ""
                     )
-
-
+                    impact_per_mwh = None
+                    if bucket["has_gross_load"] and bucket["gross_load"] > 0:
+                        impact_per_mwh = impact_value / bucket["gross_load"]
                     calc_results.append({
-                        "state": group["state"],
-                        "year": group["year"],
+                        "state": state_label,
+                        "group": group_label,
+                        "year": group_year,
                         "category": category.split(" (", 1)[0],
                         "value": impact_value,
                         "unit": impact_unit,
-                        "substances": ", ".join(
-                            contributing_substances
-                        ),
+                        "impact_per_mwh": impact_per_mwh,
+                        "substances": ", ".join(contributing_substances),
                     })
 
 
@@ -741,35 +778,23 @@ def factored_calculations():
         calc_results=calc_results,
         calc_submitted=calc_submitted,
         calc_error=calc_error,
+        calc_state_only=calc_state_only,
     )
+
+
+@main_bp.route("/check-calc-columns")
+def check_calc_columns():
+    inspector = inspect(db.engine)
+    if not inspector.has_table("calc_data_annual"):
+        return {"table": "calc_data_annual", "columns": []}
+    annual_data = Table("calc_data_annual", MetaData(), autoload_with=db.engine)
+    return {"table": "calc_data_annual", "columns": list(annual_data.c.keys())}
 
 
 @main_bp.route(
     "/descriptive-stats/results",
     endpoint="descriptive_stats_results",
 )
-@main_bp.route("/descriptive-stats", endpoint="descriptive_stats")
-@main_bp.route("/check-calc-columns")
-def check_calc_columns():
-
-
-    annual_data = Table(
-        "calc_data_annual",
-        MetaData(),
-        autoload_with=db.engine
-    )
-
-
-    columns = list(annual_data.c.keys())
-
-
-    return {
-        "table": "calc_data_annual",
-        "columns": columns
-    }
-
-
-
 @main_bp.route("/descriptive-stats", endpoint="descriptive_stats")
 def descriptive_stats():
     dataset_key = request.args.get("dataset", "annual_state").strip()
@@ -778,23 +803,31 @@ def descriptive_stats():
     selected_percentiles = request.args.get("percentiles", "").strip()
 
     datasets = {
-        "annual_state": "calc_data_annual",
-        "annual_facility": "annual_emissions_facility",
-        "hourly_state": "calc_data_hourly",
-        "hourly_facility": "hourly_emissions_facility",
+        "annual_state": ("calc_data_annual", "calc_data"),
+        "annual_facility": ("annual_emissions_facility",),
+        "hourly_state": ("calc_data_hourly",),
+        "hourly_facility": ("hourly_emissions_facility",),
     }
     variable_columns = {
-        "gross_load": ("Gross Load (MWh)", "Gross Load (MW)"),
-        "steam_load": ("Steam Load (1000 lb)", "Steam Load (1000 lb/hr)"),
-        "co2_mass": ("CO2 Mass (short tons)",),
-        "so2_mass": ("SO2 Mass (short tons)", "SO2 Mass (lbs)"),
-        "nox_mass": ("NOx Mass (short tons)", "NOx Mass (lbs)"),
-        "heat_input": ("Heat Input (mmBtu)",),
+        "gross_load": ("Gross Load (MWh)", "Gross Load (MW)", "gross_load"),
+        "steam_load": (
+            "Steam Load (1000 lb)",
+            "Steam Load (1000 lb/hr)",
+            "steam_load",
+        ),
+        "co2_mass": ("CO2 Mass (short tons)", "co2_mass"),
+        "so2_mass": (
+            "SO2 Mass (short tons)",
+            "SO2 Mass (lbs)",
+            "so2_mass",
+        ),
+        "nox_mass": ("NOx Mass (short tons)", "NOx Mass (lbs)", "nox_mass"),
+        "heat_input": ("Heat Input (mmBtu)", "heat_input"),
     }
     group_columns = {
-        "state": ("State",),
-        "year": ("Year",),
-        "facility_name": ("Facility Name",),
+        "state": ("State", "state"),
+        "year": ("Year", "year"),
+        "facility_name": ("Facility Name", "facility_name"),
     }
     selected_dataset = dataset_key or "annual_state"
     selected_variable = variable or "gross_load"
@@ -827,38 +860,121 @@ def descriptive_stats():
                 if percentile not in percentile_values:
                     percentile_values.append(percentile)
 
-        dataset_table = Table(
-            datasets[selected_dataset],
-            MetaData(),
-            autoload_with=db.engine,
-        )
-        value_column = next(
-            (
-                dataset_table.c[name]
-                for name in variable_columns[selected_variable]
-                if name in dataset_table.c
-            ),
-            None,
-        )
-        if value_column is None:
-            raise ValueError(
-                f"The selected dataset does not contain a "
-                f"{selected_variable.replace('_', ' ')} column."
-            )
+        inspector = inspect(db.engine)
+        dataset_table = None
+        query_from = None
+        normalized_value_column = None
+        normalized_group_column = None
 
-        query_columns = [value_column.label("value")]
+        for table_name in datasets[selected_dataset]:
+            if inspector.has_table(table_name):
+                dataset_table = Table(
+                    table_name,
+                    MetaData(),
+                    autoload_with=db.engine,
+                )
+                query_from = dataset_table
+                break
+
+        if dataset_table is None:
+            normalized_tables = (
+                "annual_records",
+                "units",
+                "facilities",
+            )
+            if (
+                selected_dataset == "annual_facility"
+                and all(inspector.has_table(name) for name in normalized_tables)
+            ):
+                annual_table = Table(
+                    "annual_records", MetaData(), autoload_with=db.engine
+                )
+                unit_table = Table("units", MetaData(), autoload_with=db.engine)
+                facility_table = Table(
+                    "facilities", MetaData(), autoload_with=db.engine
+                )
+                query_from = (
+                    annual_table
+                    .join(unit_table, annual_table.c.unit_id == unit_table.c.id)
+                    .join(
+                        facility_table,
+                        unit_table.c.facility_id == facility_table.c.id,
+                    )
+                )
+                normalized_values = {
+                    "gross_load": ("gross_load",),
+                    "steam_load": ("steam_load",),
+                    "co2_mass": ("co2_mass",),
+                    "so2_mass": ("so2_mass",),
+                    "nox_mass": ("nox_mass",),
+                    "heat_input": ("heat_input",),
+                }
+                normalized_value_column = next(
+                    (
+                        annual_table.c[name]
+                        for name in normalized_values[selected_variable]
+                        if name in annual_table.c
+                    ),
+                    None,
+                )
+                normalized_groups = {
+                    "state": facility_table.c.state,
+                    "year": annual_table.c.reporting_year,
+                    "facility_name": facility_table.c.facility_name,
+                }
+                if group_by:
+                    if group_by not in normalized_groups:
+                        raise ValueError("Choose a supported grouping field.")
+                    normalized_group_column = normalized_groups[group_by]
+            else:
+                labels = {
+                    "annual_state": "Annual state",
+                    "annual_facility": "Annual facility",
+                    "hourly_state": "Hourly state",
+                    "hourly_facility": "Hourly facility",
+                }
+                raise ValueError(
+                    f"The {labels[selected_dataset]} dataset is not available "
+                    "in the connected database."
+                )
+
+        if dataset_table is not None:
+            value_column = next(
+                (
+                    dataset_table.c[name]
+                    for name in variable_columns[selected_variable]
+                    if name in dataset_table.c
+                ),
+                None,
+            )
+            if value_column is None:
+                raise ValueError(
+                    f"The selected dataset does not contain a "
+                    f"{selected_variable.replace('_', ' ')} column."
+                )
+            normalized_value_column = value_column
+
+        query_columns = [normalized_value_column.label("value")]
         group_column = None
-        year_from_date = (
-            selected_dataset.startswith("hourly_")
-            and group_by == "year"
-            and "Date" in dataset_table.c
-        )
-        if group_by:
+        if dataset_table is not None and group_by:
             if group_by not in group_columns:
                 raise ValueError("Choose a supported grouping field.")
-            if year_from_date:
+            if (
+                selected_dataset.startswith("hourly_")
+                and group_by == "year"
+                and "Date" in dataset_table.c
+            ):
                 group_column = cast(
                     func.substr(cast(dataset_table.c["Date"], String), 1, 4),
+                    Integer,
+                )
+            elif (
+                selected_dataset.startswith("hourly_")
+                and group_by == "year"
+                and "date" in dataset_table.c
+            ):
+                group_column = cast(
+                    func.substr(cast(dataset_table.c["date"], String), 1, 4),
                     Integer,
                 )
             else:
@@ -875,10 +991,20 @@ def descriptive_stats():
                     "The selected dataset does not contain the chosen "
                     "grouping field."
                 )
+        elif normalized_group_column is not None:
+            group_column = normalized_group_column
+
+        if normalized_value_column is None:
+            raise ValueError(
+                f"The selected dataset does not contain a "
+                f"{selected_variable.replace('_', ' ')} column."
+            )
+
+        if group_column is not None:
             query_columns.append(group_column.label("group_value"))
 
         records = db.session.execute(
-            select(*query_columns).select_from(dataset_table)
+            select(*query_columns).select_from(query_from)
         ).mappings().all()
         buckets = {}
         if group_column is None:
@@ -991,6 +1117,10 @@ def comparisons():
     aggregation = request.args.get("aggregation", "mean").strip()
     chart_type = request.args.get("chart", "bar").strip()
     baseline = request.args.get("baseline", "").strip()
+    requested_states = request.args.getlist("states")
+    states_filter_present = (
+        request.args.get("states_filter_present") == "1"
+    )
     year_from_text = request.args.get("year_from", "").strip()
     year_to_text = request.args.get("year_to", "").strip()
 
@@ -1000,6 +1130,8 @@ def comparisons():
     ]
     available_groups = []
     available_metrics = []
+    available_states = []
+    selected_states = []
     summaries = []
     units = ""
     baseline_label = ""
@@ -1009,6 +1141,18 @@ def comparisons():
     try:
         available_groups = comparison_options(dataset_key)
         available_metrics = comparison_metrics(dataset_key)
+        available_states = comparison_states(dataset_key)
+        if states_filter_present and not requested_states:
+            raise ValueError("Select at least one state to compare.")
+        if requested_states:
+            invalid_states = set(requested_states) - set(available_states)
+            if invalid_states:
+                raise ValueError(
+                    "Choose states available in the selected dataset."
+                )
+            selected_states = list(dict.fromkeys(requested_states))
+        else:
+            selected_states = available_states
         if requested_dataset_key not in COMPARISON_DATASETS:
             raise ValueError("Choose a supported comparison dataset.")
 
@@ -1059,6 +1203,11 @@ def comparisons():
                 baseline=baseline,
                 year_from=year_from,
                 year_to=year_to,
+                states=(
+                    selected_states
+                    if set(selected_states) != set(available_states)
+                    else None
+                ),
             )
             summaries = result["summaries"]
             available_groups = result["available_groups"]
@@ -1094,6 +1243,8 @@ def comparisons():
         datasets=datasets,
         available_metrics=available_metrics,
         available_groups=available_groups,
+        available_states=available_states,
+        selected_states=selected_states,
         selected_dataset=dataset_key,
         selected_metric=metric_key,
         selected_group_by=group_key,
@@ -1120,10 +1271,26 @@ def login():
         user = User.query.filter_by(email=email).first()
 
         if user and user.check_password(password):
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            if (
+                user.login_available_at is not None
+                and user.login_available_at > now
+            ):
+                available_at = user.login_available_at.strftime(
+                    "%Y-%m-%d %H:%M UTC"
+                )
+                flash(
+                    "Account verification is pending. You can log in after "
+                    f"{available_at}.",
+                    "error",
+                )
+                return render_template("login.html")
 
+            session.clear()
             session["user_id"] = user.id
             session["user_email"] = user.email
             session["user_name"] = user.name
+            session["user_type"] = user.user_type
 
             flash("Login successful!", "success")
 
@@ -1158,11 +1325,34 @@ def create_user():
     if request.method == "POST":
 
         email = request.form.get("email", "").strip().lower()
+        name = request.form.get("name", "").strip()
+        user_type = request.form.get("user_type", "").strip()
         password = request.form.get("password", "")
         confirm_password = request.form.get(
             "confirm_password",
             ""
         )
+        form_data = {
+            "email": email,
+            "name": name,
+            "user_type": user_type,
+        }
+
+        if not email or not name or not password or not confirm_password:
+            flash("Complete all required fields.", "error")
+            return render_template(
+                "create_user.html",
+                user_types=USER_TYPE_LABELS,
+                form_data=form_data,
+            )
+
+        if user_type not in USER_TYPE_LABELS:
+            flash("Choose a valid account type.", "error")
+            return render_template(
+                "create_user.html",
+                user_types=USER_TYPE_LABELS,
+                form_data=form_data,
+            )
 
         # Check that the passwords match
         if password != confirm_password:
@@ -1173,7 +1363,9 @@ def create_user():
             )
 
             return render_template(
-                "create_user.html"
+                "create_user.html",
+                user_types=USER_TYPE_LABELS,
+                form_data=form_data,
             )
 
         # Check whether the email already exists
@@ -1189,11 +1381,22 @@ def create_user():
             )
 
             return render_template(
-                "create_user.html"
+                "create_user.html",
+                user_types=USER_TYPE_LABELS,
+                form_data=form_data,
             )
 
         # Create the new user
-        user = User(email=email)
+        login_available_at = (
+            datetime.now(timezone.utc).replace(tzinfo=None)
+            + timedelta(days=1)
+        )
+        user = User(
+            email=email,
+            name=name,
+            user_type=user_type,
+            login_available_at=login_available_at,
+        )
 
         user.set_password(password)
 
@@ -1201,7 +1404,8 @@ def create_user():
         db.session.commit()
 
         flash(
-            "Account created successfully! You can now log in.",
+            "Account created. Verification is pending; you can log in "
+            "after 24 hours.",
             "success"
         )
 
@@ -1209,7 +1413,11 @@ def create_user():
             url_for("main.login")
         )
 
-    return render_template("create_user.html")
+    return render_template(
+        "create_user.html",
+        user_types=USER_TYPE_LABELS,
+        form_data={},
+    )
 
 
 @main_bp.route("/forgot-password")
@@ -1219,6 +1427,13 @@ def forgot_password():
 
 @main_bp.route("/upload", methods=["GET", "POST"])
 def upload():
+    user_id = session.get("user_id")
+    user = db.session.get(User, user_id) if user_id is not None else None
+    if user is None:
+        session.clear()
+        return redirect(url_for("main.login"))
+    if not user.can_add_data:
+        abort(403, description="Your account type does not permit data uploads.")
 
     validation_results = None
     preview = None

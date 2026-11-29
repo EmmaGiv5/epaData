@@ -29,6 +29,7 @@
                 <!--<div class="user-icon" aria-hidden="true">♙</div>-->
                 <h2>Create Your Account</h2>
                 <p>Join epaData to explore environmental and EPA emissions data.</p>
+                <p>New accounts are available to log in after a 24-hour verification period.</p>
             </div>
 
             <!-- Account creation form -->
@@ -52,6 +53,19 @@
                     class="login-form"
                 >
                     <div class="form-group">
+                        <label for="name">Name</label>
+                        <input
+                            type="text"
+                            id="name"
+                            name="name"
+                            placeholder="Enter your name"
+                            autocomplete="name"
+                            value="{{ form_data.get('name', '') }}"
+                            required
+                        >
+                    </div>
+
+                    <div class="form-group">
                         <label for="email">Email address</label>
                         <input
                             type="email"
@@ -59,8 +73,22 @@
                             name="email"
                             placeholder="Enter your email address"
                             autocomplete="email"
+                            value="{{ form_data.get('email', '') }}"
                             required
                         >
+                    </div>
+
+                    <div class="form-group">
+                        <label for="user_type">Account type</label>
+                        <select id="user_type" name="user_type" required>
+                            <option value="">Select an account type</option>
+                            {% for value, label in user_types.items() %}
+                                <option value="{{ value }}"
+                                    {% if form_data.get('user_type') == value %}selected{% endif %}>
+                                    {{ label }}
+                                </option>
+                            {% endfor %}
+                        </select>
                     </div>
 
                     <div class="form-group">

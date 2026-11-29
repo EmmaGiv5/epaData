@@ -3,12 +3,16 @@ import os
 import re
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pandas as pd
 from flask import Flask
+from sqlalchemy import insert
+from sqlalchemy.dialects import postgresql
 
 from app import db
-from app.models import AnnualRecord, Dataset, Facility, Unit
+from app.models import AnnualRecord, CampdRecord, Dataset, Facility, Unit, User
 from app.routes.campd import campd_bp
 from app.routes.download import download_bp
 from app.routes.explorer import explorer_bp
@@ -61,7 +65,24 @@ class UploadImportTests(unittest.TestCase):
         self.app_context.pop()
         self.upload_directory.cleanup()
 
+    def test_user_type_is_bound_as_postgresql_enum(self):
+        statement = insert(User).values(user_type="facility_managers")
+        type_sql = User.__table__.c.user_type.type.compile(
+            dialect=postgresql.dialect(),
+        )
+
+        self.assertEqual(type_sql, "public.user_types")
+
     def test_upload_validate_and_approve_reuses_and_updates_records(self):
+        manager = User(
+            email="manager@example.com",
+            name="Facility Manager",
+            user_type="facility_managers",
+        )
+        manager.set_password("manager-password")
+        db.session.add(manager)
+        db.session.commit()
+
         existing_dataset = Dataset(
             dataset_name="previous",
             data_source="EPA uploaded file",
@@ -116,6 +137,8 @@ class UploadImportTests(unittest.TestCase):
         }])
 
         client = self.app.test_client()
+        with client.session_transaction() as user_session:
+            user_session["user_id"] = manager.id
         upload_response = client.post(
             "/upload",
             data={
@@ -196,3 +219,164 @@ class UploadImportTests(unittest.TestCase):
             duplicate_result_response.get_data(as_text=True),
         )
         self.assertEqual(Dataset.query.count(), 2)
+
+    def test_read_only_user_cannot_upload_or_see_upload_links(self):
+        read_only_users = [
+            User(
+                email="student@example.com",
+                name="Student Analyst",
+                user_type="stu_analysts",
+            ),
+            User(
+                email="researcher@example.com",
+                name="Environmental Researcher",
+                user_type="enviro_researchers",
+            ),
+            User(
+                email="power@example.com",
+                name="Power-Sector Analyst",
+                user_type="pow-sect_analysts",
+            ),
+        ]
+        for user in read_only_users:
+            user.set_password("test-password")
+        db.session.add_all(read_only_users)
+        db.session.commit()
+
+        client = self.app.test_client()
+        for user in read_only_users:
+            with client.session_transaction() as user_session:
+                user_session["user_id"] = user.id
+
+            upload_response = client.get("/upload")
+            self.assertEqual(upload_response.status_code, 403)
+
+            home_response = client.get("/")
+            home_html = home_response.get_data(as_text=True)
+            self.assertNotIn('href="/upload"', home_html)
+            self.assertNotIn("<h3>Data Upload</h3>", home_html)
+
+    @patch(
+        "app.routes.campd.fetch_dataset",
+        return_value={
+            "records": [{"stateCode": "TN", "year": 2024}],
+            "total": 1,
+        },
+    )
+    @patch("app.routes.campd.render_template", return_value="CAMPD result")
+    def test_read_only_user_campd_search_does_not_save_records(
+        self,
+        _render_template,
+        _fetch_dataset,
+    ):
+        analyst = User(
+            email="analyst@example.com",
+            name="Student Analyst",
+            user_type="stu_analysts",
+        )
+        analyst.set_password("analyst-password")
+        db.session.add(analyst)
+        db.session.commit()
+
+        client = self.app.test_client()
+        with client.session_transaction() as user_session:
+            user_session["user_id"] = analyst.id
+
+        response = client.get(
+            "/campd/search?dataset=annual_state&state=TN&year=2024&search=1"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_data(as_text=True), "CAMPD result")
+        self.assertEqual(CampdRecord.query.count(), 0)
+
+    def test_new_user_waits_24_hours_before_login(self):
+        client = self.app.test_client()
+        creation_response = client.post(
+            "/create-user",
+            data={
+                "name": "Researcher",
+                "email": "researcher@example.com",
+                "user_type": "enviro_researchers",
+                "password": "researcher-password",
+                "confirm_password": "researcher-password",
+            },
+            follow_redirects=True,
+        )
+        user = User.query.filter_by(
+            email="researcher@example.com",
+        ).one()
+
+        self.assertIn(b"after 24 hours", creation_response.data)
+        self.assertEqual(user.user_type, "enviro_researchers")
+        self.assertGreater(
+            user.login_available_at,
+            datetime.now(timezone.utc).replace(tzinfo=None),
+        )
+
+        blocked_response = client.post(
+            "/login",
+            data={
+                "email": "researcher@example.com",
+                "password": "researcher-password",
+            },
+        )
+        self.assertEqual(blocked_response.status_code, 200)
+        self.assertIn(b"Account verification is pending", blocked_response.data)
+        with client.session_transaction() as user_session:
+            self.assertNotIn("user_id", user_session)
+
+        user.login_available_at = (
+            datetime.now(timezone.utc).replace(tzinfo=None)
+            - timedelta(seconds=1)
+        )
+        db.session.commit()
+        allowed_response = client.post(
+            "/login",
+            data={
+                "email": "researcher@example.com",
+                "password": "researcher-password",
+            },
+        )
+        self.assertEqual(allowed_response.status_code, 302)
+        with client.session_transaction() as user_session:
+            self.assertEqual(user_session["user_type"], "enviro_researchers")
+
+    def test_government_regulator_can_open_upload_page(self):
+        regulator = User(
+            email="regulator@example.com",
+            name="Regulatory Personnel",
+            user_type="gov_reg_personnel",
+        )
+        regulator.set_password("regulator-password")
+        db.session.add(regulator)
+        db.session.commit()
+
+        client = self.app.test_client()
+        with client.session_transaction() as user_session:
+            user_session["user_id"] = regulator.id
+
+        response = client.get("/upload")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Upload Environmental Data", response.data)
+
+    def test_existing_user_without_verification_delay_can_login(self):
+        user = User(
+            email="existing@example.com",
+            name="Existing User",
+            user_type="gov_reg_personnel",
+        )
+        user.set_password("existing-password")
+        db.session.add(user)
+        db.session.commit()
+
+        response = self.app.test_client().post(
+            "/login",
+            data={
+                "email": "existing@example.com",
+                "password": "existing-password",
+            },
+        )
+
+        self.assertEqual(response.status_code, 302)

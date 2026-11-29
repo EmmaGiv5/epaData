@@ -179,6 +179,21 @@ nav .welcome-bar {
     border-radius: 8px;
 }
 
+/* Current user type badge */
+nav .user-type {
+    display: inline-block;
+    margin-left: 10px;
+    padding: 3px 9px;
+
+    color: var(--white);
+    background-color: var(--blue);
+
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: bold;
+    vertical-align: middle;
+}
+
 nav .welcome-bar h1 {
     margin: 0;
     font-size: 13px;
@@ -206,6 +221,7 @@ main {
     min-width: 0;
     margin: 30px 0 0 250px;
     padding: 0 30px;
+    overflow-x: hidden;
 }
 
 /* Consistent spacing between page sections. */
@@ -236,6 +252,10 @@ p {
 
 .hero {
     padding: 50px 40px;
+    position: relative;
+    min-width: 0;
+    overflow: hidden;
+    isolation: isolate;
     background-color: var(--white);
     border: 1px solid rgba(37, 17, 1, 0.05);
     border-radius: 10px;
@@ -428,6 +448,59 @@ button {
     cursor: pointer;
 }
 
+.state-picker {
+    position: relative;
+    display: inline-block;
+    margin: 0 12px 12px 0;
+    vertical-align: middle;
+}
+
+.state-picker summary {
+    padding: 10px 12px;
+    color: var(--text);
+    background-color: var(--white);
+    border: 1px solid #cbd3da;
+    border-radius: 6px;
+    cursor: pointer;
+    list-style: none;
+}
+
+.state-picker summary::-webkit-details-marker {
+    display: none;
+}
+
+.state-picker summary::after {
+    margin-left: 10px;
+    content: "▾";
+}
+
+.state-picker[open] summary::after {
+    content: "▴";
+}
+
+.state-picker-options {
+    position: absolute;
+    z-index: 10;
+    top: calc(100% + 4px);
+    left: 0;
+    min-width: 100%;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 8px 12px;
+    background-color: var(--white);
+    border: 1px solid #cbd3da;
+    border-radius: 6px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.12);
+}
+
+.state-picker-options label {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin: 0;
+    padding: 4px 0;
+}
+
 /* Keep form controls usable in narrower containers. */
 
 form input:not([type="checkbox"]):not([type="radio"]),
@@ -512,7 +585,10 @@ table tbody tr:hover {
 .table-container,
 .table-responsive {
     width: 100%;
+    max-width: 100%;
     overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
     border-radius: 7px;
 }
 

@@ -5,6 +5,19 @@ from app import db
 from werkzeug.security import generate_password_hash, check_password_hash
 
 
+USER_TYPE_LABELS = {
+    "facility_managers": "Facility Managers",
+    "stu_analysts": "Student Analysts",
+    "enviro_researchers": "Environmental Researchers",
+    "gov_reg_personnel": "Government Regulatory Personnel",
+    "pow-sect_analysts": "Power-Sector Analysts",
+}
+DATA_ADDING_USER_TYPES = frozenset({
+    "facility_managers",
+    "gov_reg_personnel",
+})
+
+
 class User(db.Model):
     __tablename__ = "users"
 
@@ -21,10 +34,29 @@ class User(db.Model):
         nullable=True
     )
 
+    user_type = db.Column(
+        db.Enum(
+            *USER_TYPE_LABELS.keys(),
+            name="user_types",
+            schema="public",
+            validate_strings=True,
+        ),
+        nullable=True,
+    )
+
     password_hash = db.Column(
         db.String(256),
         nullable=False
     )
+
+    login_available_at = db.Column(
+        db.DateTime,
+        nullable=True,
+    )
+
+    @property
+    def can_add_data(self):
+        return self.user_type in DATA_ADDING_USER_TYPES
 
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)

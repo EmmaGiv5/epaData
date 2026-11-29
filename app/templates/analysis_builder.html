@@ -14,6 +14,13 @@
     {% if show_results %}
     <div class="back-navigation">
         <a class="button" href="{{ url_for('main.analysis_builder', **request.args.to_dict()) }}">← Back To Analysis Inputs</a>
+        {% if analysis and not analysis_error %}
+        <a class="button" href="{{ url_for(
+            'main.visualize',
+            function='analysis-builder',
+            back=request.full_path
+        ) }}">Visualize</a>
+        {% endif %}
     </div>
     {% else %}
         <div class="back-navigation">
@@ -209,6 +216,19 @@
             {% endif %}
             {{ analysis.summary.years }} reporting years.
         </p>
+        {% if analysis.summary.records == 0 %}
+            <p class="error" role="alert">
+                No records matched this combination. Check the selected
+                source, state, year range, facility/unit/fuel filters, and
+                minimum operating-time or gross-load thresholds.
+            </p>
+        {% elif analysis.summary.records > 0 %}
+            <p>
+                The record count includes all matching rows. A value of 0 in
+                descriptive statistics can mean the selected measurement is
+                missing or undefined for those rows.
+            </p>
+        {% endif %}
 
         <h3>Variables available for analysis</h3>
         <p>{{ analysis.available_fields | join(", ") }}</p>
@@ -525,5 +545,14 @@
         });
         facilityMap.fitBounds(markerBounds, { padding: [20, 20] });
     </script>
+{% endif %}
+{% if show_results and analysis %}
+<script>
+sessionStorage.setItem("epaDataCalculatedResults", JSON.stringify({
+    function: "analysis-builder",
+    label: {{ (analysis.variable_label ~ " (" ~ analysis.units ~ ")") | tojson }},
+    rows: {{ analysis.stats | tojson }}
+}));
+</script>
 {% endif %}
 {% endblock %}

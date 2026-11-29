@@ -1,5 +1,7 @@
-from flask import Blueprint, render_template, request
+from flask import Blueprint, render_template, request, session
 
+from app import db
+from app.models import User
 from app.services.campd_service import (
     DATASETS,
     CAMPDServiceError,
@@ -68,8 +70,10 @@ def search():
                 per_page=per_page,
             )
             
-            if dataset != "facilities":
-                saved_count = save_campd_records(
+            user_id = session.get("user_id")
+            user = db.session.get(User, user_id) if user_id is not None else None
+            if dataset != "facilities" and user is not None and user.can_add_data:
+                save_campd_records(
                     dataset=dataset,
                     records=result["records"],
                     filters=filters,

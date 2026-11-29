@@ -8,5 +8,9 @@ from app.models.annual_record import AnnualRecord
 from app.models.uploaded_file import UploadedFile
 from app.models.data_provenance import DataProvenance
 from app.models.dataset_metadata import DatasetMetadata
-from app.models.user import User
+from app.models.user import (
+    DATA_ADDING_USER_TYPES,
+    USER_TYPE_LABELS,
+    User,
+)
 from app.models.campd_record import CampdRecord

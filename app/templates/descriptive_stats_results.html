@@ -13,6 +13,13 @@
             group_by=selected_group_by,
             percentiles=selected_percentiles
         ) }}">← Back To Descriptive Statistics</a>
+        {% if stats and not stats_error %}
+        <a class="button" href="{{ url_for(
+            'main.visualize',
+            function='descriptive-stats',
+            back=request.full_path
+        ) }}">Visualize</a>
+        {% endif %}
     </div>
 
     <h1>Results</h1>
@@ -46,16 +53,16 @@
                             <td>{{ row.group or "All records" }}</td>
                             <td>{{ row.count }}</td>
                             <td>{{ row.missing_count }}</td>
-                            <td>{{ row.minimum if row.minimum is not none else "—" }}</td>
-                            <td>{{ row.maximum if row.maximum is not none else "—" }}</td>
-                            <td>{{ row.mean if row.mean is not none else "—" }}</td>
-                            <td>{{ row.median if row.median is not none else "—" }}</td>
-                            <td>{{ row.standard_deviation if row.standard_deviation is not none else "—" }}</td>
-                            <td>{{ row.q1 if row.q1 is not none else "—" }}</td>
-                            <td>{{ row.q3 if row.q3 is not none else "—" }}</td>
-                            <td>{{ row.iqr if row.iqr is not none else "—" }}</td>
+                            <td>{{ row.minimum|round(4) if row.minimum is not none else "—" }}</td>
+                            <td>{{ row.maximum|round(4) if row.maximum is not none else "—" }}</td>
+                            <td>{{ row.mean|round(4) if row.mean is not none else "—" }}</td>
+                            <td>{{ row.median|round(4) if row.median is not none else "—" }}</td>
+                            <td>{{ row.standard_deviation|round(4) if row.standard_deviation is not none else "—" }}</td>
+                            <td>{{ row.q1|round(4) if row.q1 is not none else "—" }}</td>
+                            <td>{{ row.q3|round(4) if row.q3 is not none else "—" }}</td>
+                            <td>{{ row.iqr|round(4) if row.iqr is not none else "—" }}</td>
                             {% for value in row.percentiles.values() %}
-                                <td>{{ value if value is not none else "—" }}</td>
+                                <td>{{ value|round(4) if value is not none else "—" }}</td>
                             {% endfor %}
                         </tr>
                     {% endfor %}
@@ -66,4 +73,13 @@
         <p>No statistics were returned for the selected filters.</p>
     {% endif %}
 </section>
+{% if stats and not stats_error %}
+<script>
+sessionStorage.setItem("epaDataCalculatedResults", JSON.stringify({
+    function: "descriptive-stats",
+    label: {{ (selected_variable|replace("_", " ")|title) | tojson }},
+    rows: {{ stats | tojson }}
+}));
+</script>
+{% endif %}
 {% endblock %}

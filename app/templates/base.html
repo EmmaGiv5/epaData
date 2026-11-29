@@ -18,10 +18,15 @@
     <nav>
         <h1>{% block header %}Data Overview{% endblock %}</h1>
         <div class="welcome-bar">
-            <!-- *** Can add a variable for the username HERE *** -->
-            {% if session.get("user_id") %} 
+            {% if session.get("user_id") %}
 
-            <h1>Logged in as {{ session.get("user_name") or session.get("user_email") }}</h1>
+                <h1>
+                    Logged in as {{ session.get("user_name") or session.get("user_email") }}
+
+                    <span class="user-type">
+                        {{ session.get("user_type") }}
+                    </span>
+                </h1>
 
             {% else %}
 
@@ -63,10 +68,12 @@
                 Data Explorer
             </a>
             <br>
-            <a href="{{ url_for('main.upload') }}">
-                Data Upload
-            </a>
-            <br>
+            {% if session.get("user_type") in ("facility_managers", "gov_reg_personnel") %}
+                <a href="{{ url_for('main.upload') }}">
+                    Data Upload
+                </a>
+                <br>
+            {% endif %}
             <a href="{{ url_for('download.download_page') }}">
                 Data Download
             </a>

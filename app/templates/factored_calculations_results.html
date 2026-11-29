@@ -20,8 +20,12 @@
     {% elif calc_results %}
         <p>
             Emissions were converted from short tons to kilograms
-            before applying characterization factors.
+            before applying characterization factors. Conversion factor:
+            907.18474 kg/short ton.
         </p>
+        {% if calc_state_only %}
+            <p><strong>Only state-level impact calculations are available for this selection.</strong></p>
+        {% endif %}
 
         <div style="overflow-x:auto;">
             <table>
@@ -32,6 +36,7 @@
                         <th>Impact Category</th>
                         <th>Calculated Impact</th>
                         <th>Unit</th>
+                        <th>Impact per MWh</th>
                         <th>Substances</th>
                     </tr>
                 </thead>
@@ -43,6 +48,13 @@
                             <td>{{ result.category }}</td>
                             <td>{{ "%.6g"|format(result.value) }}</td>
                             <td>{{ result.unit }}</td>
+                            <td>
+                                {% if result.impact_per_mwh is not none %}
+                                    {{ "%.6g"|format(result.impact_per_mwh) }}
+                                {% else %}
+                                    —
+                                {% endif %}
+                            </td>
                             <td>{{ result.substances }}</td>
                         </tr>
                     {% endfor %}

@@ -15,7 +15,8 @@ Comparisons | epaData
     <h1>Comparative Analysis</h1>
     <p>
         Compare all groups in one dataset using the same measurement and
-        reporting period. Select a reference group to calculate differences.
+        reporting period. Choose the states to include; the reference group
+        is used to calculate differences.
     </p>
 
     <div class="card mb-4">
@@ -54,6 +55,33 @@ Comparisons | epaData
                 </option>
             {% endfor %}
         </select>
+
+        {% if available_states %}
+            <input type="hidden" name="states_filter_present" value="1">
+            <details class="state-picker">
+                <summary>
+                    States to compare:
+                    {% if selected_states|length == available_states|length %}
+                        All available ({{ available_states|length }})
+                    {% else %}
+                        {{ selected_states|length }} selected
+                    {% endif %}
+                </summary>
+                <div class="state-picker-options">
+                    {% for state in available_states %}
+                        <label>
+                            <input type="checkbox" name="states" value="{{ state }}"
+                                {% if state in selected_states %}checked{% endif %}>
+                            {{ state }}
+                        </label>
+                    {% endfor %}
+                </div>
+            </details>
+            <small>
+                Available in this dataset: {{ available_states|join(", ") }}.
+                Only states with records here can be selected.
+            </small>
+        {% endif %}
 
         <label for="aggregation">Compare using:</label>
         <select id="aggregation" name="aggregation">

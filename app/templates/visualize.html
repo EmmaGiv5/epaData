@@ -1,16 +1,114 @@
 {% extends "base.html" %}
 
-{% block title %}
-Visualizations | epaData
-{% endblock %}
-
-{% block header %}Visualize{% endblock %}
+{% block title %}Visualize {{ function_name }} | epaData{% endblock %}
+{% block header %}Visualization Workspace{% endblock %}
 
 {% block content %}
+<section class="hero">
+    <div class="back-navigation">
+        <a class="button" href="{{ back_url }}">← Back To {{ function_name }}</a>
+    </div>
+
+    <h1>{{ function_name }} Visualization</h1>
+    <p>{{ function_description }}</p>
+
+    <div class="card mb-4">
+        <div class="card-body">
+            <h2>Visualization options</h2>
+            <label for="visualization-type">Chart type</label>
+            <select id="visualization-type">
+                <option value="bar">Bar chart</option>
+                <option value="line">Line chart</option>
+                <option value="pie">Pie chart</option>
+                <option value="doughnut">Doughnut chart</option>
+            </select>
+            <button class="button" id="render-visualization" type="button">
+                Visualize calculated results
+            </button>
+            <p id="visualization-status" role="status"></p>
+            <div style="position:relative;width:100%;height:430px;margin-top:20px;">
+                <canvas id="calculated-results-chart" aria-label="Calculated results chart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <a class="button" href="{{ calculations_url }}">Back To Calculations</a>
+</section>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const status = document.getElementById("visualization-status");
+    const payload = JSON.parse(
+        sessionStorage.getItem("epaDataCalculatedResults") || "null"
+    );
+    if (!payload) {
+        status.textContent =
+            "No calculated results are available in this browser session. Go back and calculate again.";
+        return;
+    }
 
-<section class="hero">
-    <!-- Visualizations -->
-</section>
+    let labels = [];
+    let values = [];
+    let label = "Calculated value";
+
+    if (payload.function === "comparisons") {
+        labels = payload.rows.map(row => row.group);
+        values = payload.rows.map(row => row.comparison_value);
+        label = payload.label || "Comparison value";
+    } else if (payload.function === "factored-calculations") {
+        const categoryTotals = new Map();
+        payload.rows.forEach(row => {
+            categoryTotals.set(
+                row.category,
+                (categoryTotals.get(row.category) || 0) + Number(row.value || 0)
+            );
+        });
+        labels = [...categoryTotals.keys()];
+        values = [...categoryTotals.values()];
+        label = "Calculated environmental impact";
+    } else {
+        const rows = payload.rows || [];
+        labels = rows.map(row => row.group);
+        values = rows.map(row => row.mean);
+        label = payload.label || "Mean";
+    }
+
+    let chart;
+    document.getElementById("render-visualization").addEventListener("click", () => {
+        if (!labels.length) {
+            status.textContent = "There are no numeric calculated values to visualize.";
+            return;
+        }
+        if (chart) chart.destroy();
+        chart = new Chart(document.getElementById("calculated-results-chart"), {
+            type: document.getElementById("visualization-type").value,
+            data: {
+                labels,
+                datasets: [{
+                    label,
+                    data: values,
+                    backgroundColor: [
+                        "rgba(45,113,189,.75)",
+                        "rgba(220,38,38,.75)",
+                        "rgba(22,163,74,.75)",
+                        "rgba(147,51,234,.75)",
+                        "rgba(234,88,12,.75)",
+                    ],
+                    borderColor: "#251101",
+                    borderWidth: 1,
+                }],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { beginAtZero: true },
+                },
+            },
+        });
+        status.textContent = "Calculated results chart rendered.";
+    });
+});
+</script>
 {% endblock %}

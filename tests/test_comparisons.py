@@ -9,7 +9,10 @@ from app.models import AnnualRecord, Dataset, Facility, Unit
 from app.routes.download import download_bp
 from app.routes.explorer import explorer_bp
 from app.routes.main import main_bp
-from app.services.comparison_service import build_comparison
+from app.services.comparison_service import (
+    build_comparison,
+    comparison_states,
+)
 
 
 class ComparisonServiceTests(unittest.TestCase):
@@ -106,6 +109,24 @@ class ComparisonServiceTests(unittest.TestCase):
             (50 - 15) / 15 * 100,
         )
         self.assertEqual(result["units"], "short tons")
+
+    def test_comparison_can_filter_to_selected_states(self):
+        result = build_comparison(
+            dataset_key="annual_state",
+            metric_key="co2_mass",
+            group_key="state",
+            aggregation="mean",
+            baseline="TN",
+            year_from=None,
+            year_to=None,
+            states=["TN"],
+        )
+
+        self.assertEqual(
+            [summary["group"] for summary in result["summaries"]],
+            ["TN"],
+        )
+        self.assertEqual(comparison_states("annual_state"), ["KY", "TN"])
 
     def test_intensity_omits_zero_denominators(self):
         result = build_comparison(
@@ -210,10 +231,12 @@ class ComparisonServiceTests(unittest.TestCase):
         self.assertEqual(response.request.path, "/comparisons/results")
         self.assertIn(b"All records", response.data)
         self.assertIn(b"comparisonChart", response.data)
+        self.assertNotIn(b'>Visualize</a>', response.data)
         self.assertIn(b'type: "line"', response.data)
         self.assertIn(
             b'href="/comparisons?dataset=annual_state&amp;metric=co2_intensity'
-            b'&amp;group_by=&amp;aggregation=mean&amp;chart=line'
+            b'&amp;group_by=&amp;states=KY&amp;states=TN'
+            b'&amp;aggregation=mean&amp;chart=line'
             b'&amp;year_from=&amp;year_to=">\xe2\x86\x90 Back To Comparisons',
             response.data,
         )
@@ -226,6 +249,40 @@ class ComparisonServiceTests(unittest.TestCase):
         self.assertIn(b"Compare", response.data)
         self.assertNotIn(b"comparisonChart", response.data)
         self.assertNotIn(b"Comparative Analysis Results", response.data)
+
+    def test_comparison_route_filters_summaries_and_chart_by_state(self):
+        response = self.app.test_client().get(
+            "/comparisons/results?dataset=annual_state&metric=co2_mass"
+            "&group_by=state&aggregation=mean&chart=bar&states=KY"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        response_text = response.get_data(as_text=True)
+        self.assertIn('"group": "KY"', response_text)
+        self.assertNotIn('"group": "TN"', response_text)
+        self.assertIn("States included:", response_text)
+        self.assertIn("<strong>KY</strong>", response_text)
+
+    def test_state_picker_is_collapsed_checkbox_dropdown(self):
+        response = self.app.test_client().get("/comparisons")
+        response_text = response.get_data(as_text=True)
+
+        self.assertIn('<details class="state-picker">', response_text)
+        self.assertRegex(
+            response_text,
+            r'type="checkbox" name="states" value="KY"\s+checked',
+        )
+        self.assertIn("All available (2)", response_text)
+        self.assertIn("Available in this dataset: KY, TN.", response_text)
+        self.assertNotIn('multiple size="8"', response_text)
+
+    def test_state_picker_requires_at_least_one_selected_state(self):
+        response = self.app.test_client().get(
+            "/comparisons/results?dataset=annual_state&metric=co2_mass"
+            "&states_filter_present=1"
+        )
+
+        self.assertIn(b"Select at least one state to compare.", response.data)
 
     def test_comparison_back_link_returns_to_prefilled_form(self):
         response = self.app.test_client().get(

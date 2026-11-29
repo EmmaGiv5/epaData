@@ -182,6 +182,83 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         self.assertEqual(result["stats"][0]["count"], 0)
         self.assertEqual(result["stats"][0]["missing_count"], 1)
 
+    def test_minimum_gross_load_can_filter_out_every_record(self):
+        result = build_analysis({
+            "year_from": "2023",
+            "year_to": "2024",
+            "min_gross_load": "1000",
+            "variable": "co2_mass",
+            "group_by": "year",
+        })
+
+        self.assertEqual(result["summary"]["records"], 0)
+        self.assertEqual(result["rows"], [])
+        self.assertEqual(result["stats"], [])
+        self.assertEqual(result["rankings"], [])
+
+    def test_unmatched_year_filter_returns_zero_records(self):
+        result = build_analysis({
+            "year_from": "2020",
+            "year_to": "2020",
+            "variable": "co2_mass",
+            "group_by": "year",
+        })
+
+        self.assertEqual(result["summary"]["records"], 0)
+        self.assertEqual(result["preview_rows"], [])
+        self.assertEqual(result["histogram"], [])
+        self.assertEqual(result["map_markers"], [])
+
+    def test_minimum_operating_time_can_filter_out_every_record(self):
+        result = build_analysis({
+            "year_from": "2023",
+            "year_to": "2024",
+            "min_operating_time": "5000",
+            "variable": "co2_mass",
+        })
+
+        self.assertEqual(result["summary"]["records"], 0)
+        self.assertEqual(result["summary"]["facilities"], 0)
+        self.assertEqual(result["summary"]["units"], 0)
+        self.assertEqual(result["summary"]["years"], 0)
+
+    def test_zero_record_route_shows_filter_explanation(self):
+        response = self.app.test_client().get(
+            "/analysis-builder/results"
+            "?year_from=2020&year_to=2020&variable=co2_mass"
+            "&group_by=year&chart=bar"
+        )
+
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("0 Annual unit records records", html)
+        self.assertIn("No records matched this combination", html)
+        self.assertIn("minimum operating-time or gross-load thresholds", html)
+
+    def test_state_total_source_rejects_unit_only_filters(self):
+        db.session.execute(text(
+            'CREATE TABLE calc_data ('
+            '"State" TEXT, "Year" INTEGER, '
+            '"Gross Load (MWh)" REAL, "CO2 Mass (short tons)" REAL)'
+        ))
+        db.session.execute(text(
+            'INSERT INTO calc_data '
+            '("State", "Year", "Gross Load (MWh)", "CO2 Mass (short tons)") '
+            'VALUES ("KY", 2024, 100, 20)'
+        ))
+        db.session.commit()
+
+        options = analysis_form_options("state_annual")
+        with self.assertRaisesRegex(
+            ValueError,
+            "Facility, unit, fuel, unit type, control, program",
+        ):
+            build_analysis({
+                "source": "state_annual",
+                "unit_id": "1",
+                "variable": "co2_mass",
+            }, options["options"], source_key="state_annual")
+
     def test_analysis_builder_uses_all_states_from_annual_state_table(self):
         db.session.execute(text(
             'CREATE TABLE calc_data ('
@@ -275,6 +352,61 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
             input_response.get_data(as_text=True),
             r'<option value="box"\s+selected>',
         )
+
+    def test_calculation_cards_link_to_visualization_workspace(self):
+        response = self.app.test_client().get("/calculate")
+
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        for function_key in (
+            "analysis-builder",
+            "descriptive-stats",
+            "factored-calculations",
+            "comparisons",
+        ):
+            self.assertNotIn(
+                f'href="/visualize?function={function_key}"',
+                html,
+            )
+
+    def test_visualization_workspace_links_back_to_originating_function(self):
+        client = self.app.test_client()
+        cases = (
+            ("analysis-builder", "/analysis-builder", "Analysis Builder"),
+            ("descriptive-stats", "/descriptive-stats", "Descriptive Statistics"),
+        )
+        for function_key, back_path, name in cases:
+            with self.subTest(function_key=function_key):
+                response = client.get(f"/visualize?function={function_key}")
+                html = response.get_data(as_text=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(name, html)
+                self.assertIn(f'href="{back_path}"', html)
+                self.assertIn('href="/calculate"', html)
+
+    def test_visualization_workspace_preserves_exact_results_back_link(self):
+        response = self.app.test_client().get(
+            "/visualize"
+            "?function=descriptive-stats"
+            "&back=/descriptive-stats/results"
+            "?dataset=annual_state&variable=co2_mass"
+        )
+
+        html = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            'href="/descriptive-stats/results',
+            html,
+        )
+
+    def test_unknown_visualization_function_returns_to_calculations(self):
+        response = self.app.test_client().get(
+            "/visualize?function=unsupported",
+            follow_redirects=True,
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Calculate epaData", response.data)
 
     def test_calculation_pages_link_back_to_calculations_menu(self):
         db.session.execute(text(
@@ -375,6 +507,7 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
         )
         self.assertNotIn('id="dataset"', html)
         self.assertIn("30.0", html)
+        self.assertIn(">Visualize</a>", html)
 
         input_response = self.app.test_client().get(
             "/descriptive-stats?dataset=annual_state&variable=co2_mass"
@@ -386,6 +519,29 @@ class PhaseTwoAnalyticsTests(unittest.TestCase):
             r'<option value="co2_mass"\s+selected>',
         )
         self.assertIn(b'value="90"', input_response.data)
+
+    def test_descriptive_stats_supports_normalized_annual_facility_records(self):
+        response = self.app.test_client().get(
+            "/descriptive-stats/results"
+            "?dataset=annual_facility&variable=co2_mass"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn("Descriptive Statistics Results", html)
+        self.assertIn("20.0", html)
+        self.assertNotIn("table\":", html)
+
+    def test_descriptive_stats_reports_missing_dataset_as_formatted_error(self):
+        response = self.app.test_client().get(
+            "/descriptive-stats/results"
+            "?dataset=hourly_state&variable=gross_load"
+        )
+
+        self.assertEqual(response.status_code, 200)
+        html = response.get_data(as_text=True)
+        self.assertIn("Hourly state dataset is not available", html)
+        self.assertIn('role="alert"', html)
 
     def test_builder_renders_each_visualization_mode(self):
         client = self.app.test_client()

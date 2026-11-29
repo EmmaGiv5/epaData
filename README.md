@@ -74,21 +74,38 @@ Keep the terminal running while using the application. Press `Ctrl+C` to stop th
 
 ## How to initialize the database
 
-Check that the application is connected to the intended database before running migrations.
+Check that the application is connected to the intended database before running migrations. Only use the command below for a database already managed by Alembic; do not run the full migration history against an existing unversioned database. For that case, see the targeted SQL under [User roles and account access](#user-roles-and-account-access).
 
-If the project's Alembic configuration is set up for this command, apply migrations with:
+For an Alembic-managed database, apply migrations with:
 
 ```bash
 alembic -c migrations/alembic.ini upgrade head
 ```
 
-Otherwise, use the migration workflow configured for the project.
+If the project uses a different migration workflow, use that workflow instead.
 
 Database initialization creates the required schema; it does **not** automatically populate emissions records. Data must be imported or uploaded separately. SQLite and Supabase/PostgreSQL databases are separate, so initialize the database your environment actually uses.
 
+## User roles and account access
+
+New accounts ask for a name, email, and account type. A simulated verification hold prevents login for 24 hours after registration; no verification email is sent. Existing accounts without a hold can continue logging in immediately.
+
+Only `facility_managers` and `gov_reg_personnel` can upload and import data. The Upload link is hidden for other account types, and direct upload requests are denied. Read-only roles can still search CAMPD, but their results are not saved to the database.
+
+On PostgreSQL, account types use the `public.user_types` enum.
+
+For an existing PostgreSQL database that is not tracked by Alembic, add the nullable login-delay column before starting the updated app:
+
+```sql
+ALTER TABLE public.users
+ADD COLUMN IF NOT EXISTS login_available_at TIMESTAMP WITHOUT TIME ZONE NULL;
+```
+
+The Alembic revision is available for databases managed by the project's configured migration workflow. Do not run the full migration history against an existing unversioned database.
+
 ## How to upload data
 
-1. Open the Upload page.
+1. Log in as a facility manager or government regulatory personnel user and open the Upload page.
 2. Select a supported file.
 3. Submit it and review the application's response.
 

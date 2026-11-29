@@ -11,6 +11,7 @@
             dataset=selected_dataset,
             metric=selected_metric,
             group_by=selected_group_by,
+            states=selected_states,
             aggregation=selected_aggregation,
             chart=selected_chart_type,
             year_from=selected_year_from,
@@ -29,6 +30,12 @@
                 is compared with <strong>{{ selected_baseline }}</strong>.
             {% endif %}
         </p>
+        {% if available_states %}
+            <p>
+                States included:
+                <strong>{{ selected_states|join(", ") }}</strong>
+            </p>
+        {% endif %}
 
         <div class="card mb-4">
             <div class="card-body">
@@ -40,6 +47,32 @@
             <input type="hidden" name="chart" value="{{ selected_chart_type }}">
             <input type="hidden" name="year_from" value="{{ selected_year_from }}">
             <input type="hidden" name="year_to" value="{{ selected_year_to }}">
+            {% if available_states %}
+                <input type="hidden" name="states_filter_present" value="1">
+                <details class="state-picker">
+                    <summary>
+                        States to compare:
+                        {% if selected_states|length == available_states|length %}
+                            All available ({{ available_states|length }})
+                        {% else %}
+                            {{ selected_states|length }} selected
+                        {% endif %}
+                    </summary>
+                    <div class="state-picker-options">
+                        {% for state in available_states %}
+                            <label>
+                                <input type="checkbox" name="states" value="{{ state }}"
+                                    {% if state in selected_states %}checked{% endif %}>
+                                {{ state }}
+                            </label>
+                        {% endfor %}
+                    </div>
+                </details>
+                <small>
+                    Available in this dataset: {{ available_states|join(", ") }}.
+                    Only states with records here can be selected.
+                </small>
+            {% endif %}
             <label for="baseline">Reference group for differences:</label>
             <select id="baseline" name="baseline">
                 {% for summary in summaries %}
