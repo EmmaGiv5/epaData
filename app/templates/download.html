@@ -33,7 +33,7 @@ Data Download | epaData
                 <optgroup label="Data in this application">
                     <option value="local_all"
                         {% if selected_dataset == "local_all" %}selected{% endif %}>
-                        All local annual emissions records
+                        All local annual unit records (fuel and controls included)
                     </option>
                     {% for dataset in local_datasets %}
                         <option value="local_dataset:{{ dataset.id }}"
@@ -71,10 +71,11 @@ Data Download | epaData
         <br>
 
         <div class="pagesLight" id="local-filters">
-            <h2>Local annual-record filters</h2>
+            <h2>Local annual unit-record filters</h2>
             <p>
-                These filters apply to local annual emissions records. Leave a
-                field blank when you do not want to use it.
+                These filters apply to imported annual unit records, including
+                fuel and control-technology fields. Leave a field blank when
+                you do not want to use it.
             </p>
 
             <label for="state">State:</label>

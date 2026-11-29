@@ -18,29 +18,16 @@ Explorer | epaData
         location, unit, fuel, year, control technology, and
         numeric ranges.
     </p>
+    <p>
+        Results combine available annual state, annual facility, hourly,
+        and uploaded unit records. The Source column identifies each row.
+        Hourly SO₂ and NOₓ values are converted from pounds to short tons.
+    </p>
 
     <form method="GET" action="{{ url_for('explorer.results') }}">
         <input type="hidden" name="show_results" value="1">
 
         <h2>Filters</h2>
-
-        <!-- Data Source -->
-        <div class="pagesLight">
-            <h3>Data Source</h3>
-
-            <label for="dataset">Dataset:</label>
-
-            <select name="dataset" id="dataset">
-                {% for dataset_key, dataset_info in datasets.items() %}
-                    <option value="{{ dataset_key }}"
-                        {% if selected_dataset == dataset_key %}selected{% endif %}>
-                        {{ dataset_info.label }}
-                    </option>
-                {% endfor %}
-            </select>
-        </div>
-
-        <br><br>
 
         <div class="pagesLight">
 
@@ -75,7 +62,7 @@ Explorer | epaData
                     All states
                 </option>
 
-                {% for state_code, state_name in campd_states %}
+                {% for state_code, state_name in state_options %}
                     <option
                         value="{{ state_code }}"
                         {% if selected_state == state_code %}selected{% endif %}
@@ -206,7 +193,7 @@ Explorer | epaData
                 </tr>
 
                 <tr>
-                    <td>Gross Load</td>
+                    <td>Gross Load (MWh annual / MW hourly)</td>
                     <td>
                         <input
                             type="number"
@@ -226,7 +213,7 @@ Explorer | epaData
                 </tr>
 
                 <tr>
-                    <td>CO2 Mass</td>
+                    <td>CO2 Mass (short tons)</td>
                     <td>
                         <input
                             type="number"
@@ -246,7 +233,7 @@ Explorer | epaData
                 </tr>
 
                 <tr>
-                    <td>SO2 Mass</td>
+                    <td>SO2 Mass (short tons)</td>
                     <td>
                         <input
                             type="number"
@@ -266,7 +253,7 @@ Explorer | epaData
                 </tr>
 
                 <tr>
-                    <td>NOx Mass</td>
+                    <td>NOx Mass (short tons)</td>
                     <td>
                         <input
                             type="number"
@@ -286,7 +273,7 @@ Explorer | epaData
                 </tr>
 
                 <tr>
-                    <td>Heat Input</td>
+                    <td>Heat Input (mmBtu)</td>
                     <td>
                         <input
                             type="number"
@@ -365,27 +352,27 @@ Explorer | epaData
 
                 <option value="gross_load"
                     {% if sort_by == "gross_load" %}selected{% endif %}>
-                    Gross Load
+                    Gross Load (MWh annual / MW hourly)
                 </option>
 
                 <option value="co2_mass"
                     {% if sort_by == "co2_mass" %}selected{% endif %}>
-                    CO2 Mass
+                    CO2 Mass (short tons)
                 </option>
 
                 <option value="so2_mass"
                     {% if sort_by == "so2_mass" %}selected{% endif %}>
-                    SO2 Mass
+                    SO2 Mass (short tons)
                 </option>
 
                 <option value="nox_mass"
                     {% if sort_by == "nox_mass" %}selected{% endif %}>
-                    NOx Mass
+                    NOx Mass (short tons)
                 </option>
 
                 <option value="heat_input"
                     {% if sort_by == "heat_input" %}selected{% endif %}>
-                    Heat Input
+                    Heat Input (mmBtu)
                 </option>
 
             </select>
@@ -445,27 +432,27 @@ Explorer | epaData
 
                 <option value="co2_mass"
                     {% if rank_by == "co2_mass" %}selected{% endif %}>
-                    CO2 Mass
+                    CO2 Mass (short tons)
                 </option>
 
                 <option value="so2_mass"
                     {% if rank_by == "so2_mass" %}selected{% endif %}>
-                    SO2 Mass
+                    SO2 Mass (short tons)
                 </option>
 
                 <option value="nox_mass"
                     {% if rank_by == "nox_mass" %}selected{% endif %}>
-                    NOx Mass
+                    NOx Mass (short tons)
                 </option>
 
                 <option value="gross_load"
                     {% if rank_by == "gross_load" %}selected{% endif %}>
-                    Gross Load
+                    Gross Load (MWh annual / MW hourly)
                 </option>
 
                 <option value="heat_input"
                     {% if rank_by == "heat_input" %}selected{% endif %}>
-                    Heat Input
+                    Heat Input (mmBtu)
                 </option>
 
             </select>

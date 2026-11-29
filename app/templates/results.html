@@ -113,41 +113,63 @@ Results | epaData
         {% endif %}
     {% elif result_kind == "explorer" %}
         <p>Records found: <strong>{{ pagination.total if pagination else records|length }}</strong></p>
+        <p>
+            Available coverage: {{ state_options|length }} states across
+            {{ years|length }} years.
+        </p>
 
         {% if records %}
             <div style="overflow-x: auto;">
                 <table border="1" cellpadding="5" cellspacing="0">
                     <thead>
                         <tr>
+                            <th>Source</th>
                             <th>Year</th>
                             <th>Date</th>
                             <th>Hour</th>
                             <th>State</th>
                             <th>Facility</th>
                             <th>Facility ID</th>
-                            <th>Gross Load</th>
-                            <th>CO2 Mass</th>
-                            <th>SO2 Mass</th>
-                            <th>NOx Mass</th>
-                            <th>Heat Input</th>
-                            <th>Steam Load</th>
+                            <th>Unit ID</th>
+                            <th>Unit Type</th>
+                            <th>Primary Fuel</th>
+                            <th>Secondary Fuel</th>
+                            <th>Operating Time</th>
+                            <th>Gross Load (MWh annual / MW hourly)</th>
+                            <th>CO2 Mass (short tons)</th>
+                            <th>SO2 Mass (short tons)</th>
+                            <th>NOx Mass (short tons)</th>
+                            <th>Heat Input (mmBtu)</th>
+                            <th>Steam Load (annual 1000 lb / hourly 1000 lb/hr)</th>
+                            <th>SO2 Controls</th>
+                            <th>NOx Controls</th>
+                            <th>PM Controls</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for record in records %}
                             <tr>
+                                <td>{{ record.get('source', '') }}</td>
                                 <td>{{ record.get('year', '') }}</td>
                                 <td>{{ record.get('date', '') }}</td>
                                 <td>{{ record.get('hour', '') }}</td>
                                 <td>{{ record.get('state', '') }}</td>
                                 <td>{{ record.get('facility_name', '') }}</td>
                                 <td>{{ record.get('facility_id', '') }}</td>
+                                <td>{{ record.get('unit_id', '') }}</td>
+                                <td>{{ record.get('unit_type', '') }}</td>
+                                <td>{{ record.get('primary_fuel', '') }}</td>
+                                <td>{{ record.get('secondary_fuel', '') }}</td>
+                                <td>{{ record.get('operating_time', '') }}</td>
                                 <td>{{ record.get('gross_load', '') }}</td>
                                 <td>{{ record.get('co2_mass', '') }}</td>
                                 <td>{{ record.get('so2_mass', '') }}</td>
                                 <td>{{ record.get('nox_mass', '') }}</td>
                                 <td>{{ record.get('heat_input', '') }}</td>
                                 <td>{{ record.get('steam_load', '') }}</td>
+                                <td>{{ record.get('so2_control', '') }}</td>
+                                <td>{{ record.get('nox_control', '') }}</td>
+                                <td>{{ record.get('pm_control', '') }}</td>
                             </tr>
                         {% endfor %}
                     </tbody>

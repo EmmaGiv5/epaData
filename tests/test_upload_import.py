@@ -73,6 +73,103 @@ class UploadImportTests(unittest.TestCase):
 
         self.assertEqual(type_sql, "public.user_types")
 
+    def test_uploaded_unit_data_is_available_in_explorer_and_download(self):
+        dataset = Dataset(
+            dataset_name="uploaded unit data",
+            data_source="EPA uploaded file",
+        )
+        db.session.add(dataset)
+        db.session.flush()
+
+        coal_facility = Facility(
+            dataset_id=dataset.id,
+            epa_facility_id="1001",
+            facility_name="Coal Test Facility",
+            state="KY",
+        )
+        gas_facility = Facility(
+            dataset_id=dataset.id,
+            epa_facility_id="1002",
+            facility_name="Gas Test Facility",
+            state="KY",
+        )
+        db.session.add_all((coal_facility, gas_facility))
+        db.session.flush()
+
+        coal_unit = Unit(
+            facility_id=coal_facility.id,
+            epa_unit_id="COAL-1",
+            unit_type="Boiler",
+            primary_fuel="Coal",
+            secondary_fuel="Natural Gas",
+        )
+        gas_unit = Unit(
+            facility_id=gas_facility.id,
+            epa_unit_id="GAS-1",
+            unit_type="Turbine",
+            primary_fuel="Pipeline Natural Gas",
+        )
+        db.session.add_all((coal_unit, gas_unit))
+        db.session.flush()
+
+        db.session.add_all((
+            AnnualRecord(
+                unit_id=coal_unit.id,
+                reporting_year=2024,
+                gross_load=100,
+                co2_mass=50,
+                so2_control="Wet Scrubber",
+                nox_control="Selective Catalytic Reduction",
+                pm_control="Baghouse",
+            ),
+            AnnualRecord(
+                unit_id=gas_unit.id,
+                reporting_year=2024,
+                gross_load=80,
+                co2_mass=20,
+                nox_control="Water Injection",
+            ),
+        ))
+        db.session.commit()
+
+        client = self.app.test_client()
+        explorer_form = client.get("/explorer/")
+        self.assertEqual(explorer_form.status_code, 200)
+        self.assertNotIn(b'name="dataset"', explorer_form.data)
+        self.assertIn(b'value="Coal"', explorer_form.data)
+        self.assertIn(b'value="Selective Catalytic Reduction"', explorer_form.data)
+
+        explorer_results = client.get(
+            "/explorer/results?show_results=1&fuel=Coal"
+            "&control=Selective%20Catalytic%20Reduction&unit=COAL-1"
+        )
+        self.assertEqual(explorer_results.status_code, 200)
+        self.assertIn(b"Records found: <strong>1</strong>", explorer_results.data)
+        self.assertIn(b"Source", explorer_results.data)
+        self.assertIn(b"Coal Test Facility", explorer_results.data)
+        self.assertIn(b"Selective Catalytic Reduction", explorer_results.data)
+        self.assertNotIn(b"Gas Test Facility", explorer_results.data)
+
+        download_response = client.post(
+            "/download/export",
+            data={
+                "dataset": f"local_dataset:{dataset.id}",
+                "format": "csv",
+                "state": "KY",
+                "year": "2024",
+                "fuel": "Coal",
+                "control": "Selective Catalytic Reduction",
+            },
+        )
+        self.assertEqual(download_response.status_code, 200)
+        download_csv = download_response.get_data(as_text=True)
+        self.assertIn("primary_fuel", download_csv)
+        self.assertIn("so2_control", download_csv)
+        self.assertIn("nox_control", download_csv)
+        self.assertIn("pm_control", download_csv)
+        self.assertIn("Wet Scrubber", download_csv)
+        self.assertNotIn("Gas Test Facility", download_csv)
+
     def test_upload_validate_and_approve_reuses_and_updates_records(self):
         manager = User(
             email="manager@example.com",

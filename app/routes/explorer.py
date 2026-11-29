@@ -1,12 +1,25 @@
 
-# Handles the Data Explorer using the existing Supabase emissions tables.
-
-from datetime import date
+# Handles local unit records and existing Supabase emissions tables.
 
 from flask import Blueprint, render_template, request, url_for
-from sqlalchemy import Integer, MetaData, String, Table, cast, select, func
+from sqlalchemy import (
+    Float,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    cast,
+    func,
+    literal,
+    null,
+    or_,
+    select,
+    union_all,
+)
+from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
+from app.models import AnnualRecord, Facility, Unit
 
 from app.services.campd_service import (
     CAMPDServiceError,
@@ -19,31 +32,21 @@ from app.services.campd_service import (
 explorer_bp = Blueprint("explorer", __name__, url_prefix="/explorer")
 
 
-# The four populated tables already in Supabase.
-LOCAL_DATASETS = {
-    "annual_facility": {
-        "table": "annual_emissions_facility",
-        "label": "Annual — Facility",
-        "year_column": "Year",
-    },
-    "annual_state": {
-        "table": "calc_data_annual",
-        "label": "Annual — State",
-        "year_column": "Year",
-    },
-    "hourly_facility": {
-        "table": "hourly_emissions_facility",
-        "label": "Hourly — Facility",
-        "year_column": "Date",
-    },
-    "hourly_state": {
-        "table": "calc_data_hourly",
-        "label": "Hourly — State",
-        "year_column": "Date",
-    },
-}
+EXTERNAL_SOURCES = (
+    ("calc_data_annual", "Annual state (MWh, short tons)", False),
+    ("annual_emissions_facility", "Annual facility (MWh, short tons)", False),
+    (
+        "calc_data_hourly",
+        "Hourly state (MW; SO2/NOx lb converted to short tons)",
+        True,
+    ),
+    (
+        "hourly_emissions_facility",
+        "Hourly facility (MW; SO2/NOx lb converted to short tons)",
+        True,
+    ),
+)
 
-# Standard names used by the template, mapped to actual database columns.
 COLUMN_CANDIDATES = {
     "state": ["State"],
     "facility_name": ["Facility Name"],
@@ -51,12 +54,53 @@ COLUMN_CANDIDATES = {
     "year": ["Year"],
     "date": ["Date"],
     "hour": ["Hour"],
+    "unit_id": ["Unit ID"],
+    "unit_type": ["Unit Type"],
+    "primary_fuel": ["Primary Fuel Type", "Primary Fuel"],
+    "secondary_fuel": ["Secondary Fuel Type", "Secondary Fuel"],
     "gross_load": ["Gross Load (MWh)", "Gross Load (MW)"],
     "co2_mass": ["CO2 Mass (short tons)"],
     "so2_mass": ["SO2 Mass (short tons)", "SO2 Mass (lbs)"],
     "nox_mass": ["NOx Mass (short tons)", "NOx Mass (lbs)"],
     "heat_input": ["Heat Input (mmBtu)"],
     "steam_load": ["Steam Load (1000 lb)", "Steam Load (1000 lb/hr)"],
+    "so2_control": ["SO2 Controls", "SO2 Control"],
+    "nox_control": ["NOx Controls", "NOx Control"],
+    "pm_control": ["PM Controls", "PM Control"],
+}
+
+RESULT_FIELDS = (
+    "source",
+    "year",
+    "date",
+    "hour",
+    "state",
+    "facility_name",
+    "facility_id",
+    "unit_id",
+    "unit_type",
+    "primary_fuel",
+    "secondary_fuel",
+    "operating_time",
+    "gross_load",
+    "co2_mass",
+    "so2_mass",
+    "nox_mass",
+    "heat_input",
+    "steam_load",
+    "so2_control",
+    "nox_control",
+    "pm_control",
+)
+
+RESULT_TYPES = {
+    "year": Integer(),
+    "operating_time": Float(),
+    "gross_load": Float(),
+    "co2_mass": Float(),
+    "so2_mass": Float(),
+    "nox_mass": Float(),
+    "heat_input": Float(),
 }
 
 
@@ -66,6 +110,95 @@ def get_column(table, candidates):
         if name in table.c:
             return table.c[name]
     return None
+
+
+def _normalized_source_query(
+    source_name,
+    source_columns,
+    source_from=None,
+    hourly=False,
+):
+    expressions = []
+    for field in RESULT_FIELDS:
+        if field == "source":
+            expression = literal(source_name, type_=String())
+        else:
+            column = source_columns.get(field)
+            result_type = RESULT_TYPES.get(field, String())
+            expression = (
+                cast(column, result_type)
+                if column is not None
+                else cast(null(), result_type)
+            )
+            if (
+                hourly
+                and field in ("so2_mass", "nox_mass")
+                and column is not None
+                and "lbs" in column.name.lower()
+            ):
+                expression = expression / 2000.0
+        expressions.append(expression.label(field))
+
+    query = select(*expressions)
+    if source_from is not None:
+        query = query.select_from(source_from)
+    return query
+
+
+def _unit_annual_source():
+    annual_table = AnnualRecord.__table__
+    unit_table = Unit.__table__
+    facility_table = Facility.__table__
+    source_from = annual_table.join(
+        unit_table,
+        annual_table.c.unit_id == unit_table.c.id,
+    ).join(
+        facility_table,
+        unit_table.c.facility_id == facility_table.c.id,
+    )
+    source_columns = {
+        "state": facility_table.c.state,
+        "facility_name": facility_table.c.facility_name,
+        "facility_id": facility_table.c.epa_facility_id,
+        "year": annual_table.c.reporting_year,
+        "unit_id": unit_table.c.epa_unit_id,
+        "unit_type": unit_table.c.unit_type,
+        "primary_fuel": unit_table.c.primary_fuel,
+        "secondary_fuel": unit_table.c.secondary_fuel,
+        "operating_time": annual_table.c.operating_time,
+        "gross_load": annual_table.c.gross_load,
+        "co2_mass": annual_table.c.co2_mass,
+        "so2_mass": annual_table.c.so2_mass,
+        "nox_mass": annual_table.c.nox_mass,
+        "heat_input": annual_table.c.heat_input,
+        "steam_load": annual_table.c.steam_load,
+        "so2_control": annual_table.c.so2_control,
+        "nox_control": annual_table.c.nox_control,
+        "pm_control": annual_table.c.pm_control,
+    }
+    return _normalized_source_query(
+        "Annual unit (MWh, short tons)",
+        source_columns,
+        source_from,
+    )
+
+
+def _external_source_query(table, source_name, hourly):
+    columns = {
+        key: get_column(table, candidates)
+        for key, candidates in COLUMN_CANDIDATES.items()
+    }
+    date_column = columns.get("date")
+    if columns.get("year") is None and date_column is not None:
+        columns["year"] = cast(
+            func.substr(cast(date_column, String), 1, 4),
+            Integer,
+        )
+    return _normalized_source_query(
+        source_name,
+        columns,
+        hourly=hourly,
+    )
 
 
 def parse_number(value):
@@ -88,11 +221,6 @@ def results():
 def explorer():
     args = request.args
 
-    # Local, imported-data filters.
-    dataset_key = args.get("dataset", "annual_facility").strip()
-    if dataset_key not in LOCAL_DATASETS:
-        dataset_key = "annual_facility"
-
     facility_name = args.get("facility", "").strip()
     state = args.get("state", "").strip()
     year = args.get("year", "").strip()
@@ -110,8 +238,6 @@ def explorer():
     min_heat_input = args.get("min_heat_input", "").strip()
     max_heat_input = args.get("max_heat_input", "").strip()
 
-    # These fields are retained for the existing UI. The imported tables
-    # do not currently contain unit, fuel, or control-technology columns.
     unit_id = args.get("unit", "").strip()
     fuel = args.get("fuel", "").strip()
     control = args.get("control", "").strip()
@@ -190,34 +316,34 @@ def explorer():
         except CAMPDServiceError as exc:
             campd_error = str(exc)
 
-    # Reflect the selected, existing Supabase table.
-
-    dataset_config = LOCAL_DATASETS[dataset_key]
-
-    metadata = MetaData()
-
-    try:
-        with db.engine.connect() as connection:
-            table = Table(
-                dataset_config["table"],
-                metadata,
-                schema="public",
-                autoload_with=connection,
+    source_queries = [_unit_annual_source()]
+    if db.engine.dialect.name == "postgresql":
+        metadata = MetaData()
+        for table_name, source_name, hourly in EXTERNAL_SOURCES:
+            try:
+                table = Table(
+                    table_name,
+                    metadata,
+                    schema="public",
+                    autoload_with=db.engine,
+                )
+            except SQLAlchemyError as exc:
+                explorer_bp.logger.exception(
+                    "Unable to reflect emissions source %s",
+                    table_name,
+                )
+                raise RuntimeError(
+                    f"Unable to load emissions source '{table_name}'. "
+                    "Check the database connection and table permissions."
+                ) from exc
+            source_queries.append(
+                _external_source_query(table, source_name, hourly)
             )
-    except Exception as exc:
-        explorer_bp.logger.exception(
-            "Unable to reflect Supabase table: %s",
-            dataset_config["table"],
-        )
-        
-        raise RuntimeError(
-            f"Unable to load dataset '{dataset_config['label']}'. "
-            "Check the Supabase database connection and table permissions."
-        ) from exc
 
+    combined_table = union_all(*source_queries).subquery("combined_records")
     columns = {
-        key: get_column(table, candidates)
-        for key, candidates in COLUMN_CANDIDATES.items()
+        field: combined_table.c[field]
+        for field in RESULT_FIELDS
     }
 
     def selected_column(key):
@@ -237,11 +363,12 @@ def explorer():
         years = []
         fuels = []
         controls = []
+        state_options = STATE_OPTIONS
     else:
         query = select(*select_items)
         conditions = []
 
-        # Facility search is available only for facility-level datasets.
+        # Sources without facility details naturally do not match this filter.
         if facility_name and selected_column("facility_name") is not None:
             conditions.append(
                 selected_column("facility_name").ilike(f"%{facility_name}%")
@@ -250,7 +377,29 @@ def explorer():
         if state and selected_column("state") is not None:
             conditions.append(selected_column("state") == state)
 
-        # Annual tables have a Year column; hourly tables have a Date column.
+        if unit_id and selected_column("unit_id") is not None:
+            conditions.append(
+                selected_column("unit_id").ilike(f"%{unit_id}%")
+            )
+
+        if fuel and selected_column("primary_fuel") is not None:
+            conditions.append(
+                selected_column("primary_fuel").ilike(f"%{fuel}%")
+            )
+
+        if control:
+            control_columns = [
+                selected_column(key)
+                for key in ("so2_control", "nox_control", "pm_control")
+                if selected_column(key) is not None
+            ]
+            if control_columns:
+                conditions.append(or_(*(
+                    column.ilike(f"%{control}%")
+                    for column in control_columns
+                )))
+
+        # The source union exposes one normalized year column.
         year_column = selected_column("year")
         date_column = selected_column("date")
 
@@ -275,8 +424,7 @@ def explorer():
         if max_year.isdigit() and year_expr is not None:
             conditions.append(year_expr <= int(max_year))
 
-        # Apply the numeric range filters only where the selected table
-        # actually has that measurement.
+        # Missing measurements are NULL and do not match numeric ranges.
         numeric_filters = [
             ("gross_load", min_gross_load, max_gross_load),
             ("co2_mass", min_co2, max_co2),
@@ -324,8 +472,11 @@ def explorer():
         if rank_mode in ("top", "bottom"):
             metric = allowed_sort_columns.get(rank_by)
             if metric is not None:
+                query = query.where(metric.isnot(None))
                 query = query.order_by(
-                    metric.desc() if rank_mode == "top" else metric.asc()
+                    metric.desc().nulls_last()
+                    if rank_mode == "top"
+                    else metric.asc().nulls_last()
                 )
             elif year_expr is not None:
                 query = query.order_by(year_expr.desc())
@@ -336,11 +487,19 @@ def explorer():
             metric = allowed_sort_columns.get(sort_by)
             if metric is not None:
                 query = query.order_by(
-                    metric.asc() if sort_order == "asc" else metric.desc()
+                    metric.asc().nulls_last()
+                    if sort_order == "asc"
+                    else metric.desc().nulls_last()
                 )
             elif year_expr is not None:
                 query = query.order_by(year_expr.desc())
 
+            query = query.order_by(
+                combined_table.c.source.asc(),
+                combined_table.c.state.asc(),
+                combined_table.c.date.desc().nulls_last(),
+                combined_table.c.hour.desc().nulls_last(),
+            )
             if selected_column("facility_name") is not None:
                 query = query.order_by(selected_column("facility_name").asc())
 
@@ -387,9 +546,39 @@ def explorer():
 
         years = sorted({int(y) for y in years}, reverse=True)
 
-        # These imported tables do not currently provide fuel/control options.
-        fuels = []
-        controls = []
+        def distinct_values(column):
+            if column is None:
+                return []
+            statement = (
+                select(column)
+                .distinct()
+                .where(column.isnot(None))
+            )
+            return [
+                value
+                for (value,) in db.session.execute(statement).all()
+                if str(value).strip()
+            ]
+
+        fuels = sorted({
+            str(value).strip()
+            for value in distinct_values(selected_column("primary_fuel"))
+        })
+        controls = sorted({
+            technology.strip()
+            for key in ("so2_control", "nox_control", "pm_control")
+            for value in distinct_values(selected_column(key))
+            for technology in str(value).split("|")
+            if technology.strip()
+        })
+        state_names = dict(STATE_OPTIONS)
+        state_options = [
+            (state_code, state_names.get(state_code, state_code))
+            for state_code in sorted({
+                str(value).strip().upper()
+                for value in distinct_values(selected_column("state"))
+            })
+        ] or STATE_OPTIONS
 
     show_results = args.get("show_results") == "1"
     previous_results_url = None
@@ -397,10 +586,12 @@ def explorer():
     back_args = args.to_dict()
     back_args.pop("show_results", None)
     back_args.pop("page", None)
+    back_args.pop("dataset", None)
 
     if show_results and pagination:
         pagination_args = args.to_dict()
         pagination_args["show_results"] = "1"
+        pagination_args.pop("dataset", None)
 
         if pagination.has_prev:
             previous_args = dict(pagination_args)
@@ -422,14 +613,13 @@ def explorer():
         "results.html" if show_results else "explorer.html",
         result_kind="explorer",
         result_title="Data Explorer Results",
-        result_source=dataset_config["label"],
+        result_source="All connected local sources",
         back_url=url_for("explorer.explorer", **back_args),
         previous_results_url=previous_results_url,
         next_results_url=next_results_url,
         records=records,
         pagination=pagination,
-        datasets=LOCAL_DATASETS,
-        selected_dataset=dataset_key,
+        state_options=state_options,
         years=years,
         fuels=fuels,
         controls=controls,

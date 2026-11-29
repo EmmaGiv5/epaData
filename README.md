@@ -117,16 +117,17 @@ Open the Data Explorer at:
 
 `http://127.0.0.1:5000/explorer/`
 
-Choose a dataset from the **Data Source** dropdown:
+The Explorer combines annual state, annual facility, hourly state, hourly
+facility, and uploaded annual unit records. There is no dataset selector; the
+**Source** column identifies the source and level for each result. Filters use
+records that contain the requested field, so facility/unit/fuel/control filters
+exclude aggregate records where those details are unavailable. Hourly SO₂ and
+NOₓ values are converted from pounds to short tons.
 
-* `annual_emissions_facility` — annual records by facility.
-* `annual_state` — annual state-level records from the `calc_data_annual` table.
-* `hourly_emissions_facility` — hourly records by facility.
-* `hourly_state` — hourly state-level records from the `calc_data_hourly` table.
-
-Available fields can include state, facility name and ID, year, date, hour, gross load, steam load, CO₂ mass, SO₂ mass, NOₓ mass, and heat input.
-
-Use the available filters, sorting options, and pagination to explore results. Fields and filters depend on the selected dataset. For example, fuel type, unit type, and control technology cannot be reliably filtered when that information is absent from the source table.
+Use the state, year, facility, unit, fuel, control, and numeric filters with
+sorting and pagination. Available state/year coverage depends on the connected
+data sources; the current aggregate files cover AL, GA, KY, MS, and TN for
+2015–2025, with additional uploaded unit records where available.
 
 The Data Explorer queries **local database records**. Live CAMPD searches are separate and do not automatically save their returned emissions records locally.
 
