@@ -15,6 +15,7 @@
     const sensitivityBody = document.getElementById("sensitivity-results");
     const expectedStates = app.dataset.states.split(",").filter(Boolean);
     const predictionChartButton = document.getElementById("show-prediction-chart");
+    const exportPredictionButton = document.getElementById("export-prediction-results");
     const predictionChartWrap = document.getElementById("prediction-chart-wrap");
     const sensitivityChartButton = document.getElementById("show-sensitivity-chart");
     const sensitivityChartWrap = document.getElementById("sensitivity-chart-wrap");
@@ -63,6 +64,7 @@
         predictionAvailable = Boolean(saved.predictionAvailable);
         availableForecasts = saved.availableForecasts || [];
         predictionChartButton.hidden = !predictionAvailable || !availableForecasts.length;
+        exportPredictionButton.hidden = !predictionAvailable || !availableForecasts.length;
         historyBody.innerHTML = saved.historyRows || "";
         sensitivityBody.innerHTML = saved.sensitivityRows || "";
         analysisFindings.innerHTML = saved.findings || "";
@@ -348,6 +350,31 @@
         );
     }
 
+    exportPredictionButton.addEventListener("click", () => {
+        if (!availableForecasts.length) return;
+        const metadata = [
+            ["Analysis", "State CO2 forecast"],
+            ["Analysis date (UTC)", new Date().toISOString()],
+            ["Dataset", "Latest annual state-level CO2 records"],
+            ["Selected state", stateSelect.value || "All five states"],
+            ["Model", modelSelect.value],
+            ["Features", "State identity and latest annual CO2"],
+            ["Training/testing periods", "See model evaluation metadata"],
+            ["Pipeline version", "See configured model pipeline version"]
+        ];
+        const cell = value => '"' + String(value ?? "").replace(/"/g, '""') + '"' ;
+        const headers = ["State", "Latest data year", "Latest CO2 (short tons)", "Forecast year", "Predicted CO2 (short tons)"];
+        const rows = availableForecasts.map(item => [item.state, item.latest_year, item.latest_co2, item.target_year, item.predicted_co2]);
+        const csv = [...metadata, [], headers, ...rows].map(row => row.map(cell).join(",")).join("\\r\\n");
+        const blob = new Blob(["\\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "state-co2-forecast.csv";
+        link.click();
+        URL.revokeObjectURL(url);
+    });
+
     predictionChartButton.addEventListener("click", () => {
         if (!availableForecasts.length) return;
         savePageState();
@@ -395,7 +422,7 @@
             renderForecasts(forecasts, !stateSelect.value, true);
             if (!forecasts.length) {
                 predictionAvailable = false;
-                predictionChartButton.hidden = true;
+                predictionChartButton.hidden = true;\n                exportPredictionButton.hidden = true;
             }
         } catch (error) {
             showStatus(error.message, true);
