@@ -2,41 +2,7 @@
 
 {% block title %}
 Results | epaData
-{% if result_kind == "records" and results %}
-<script>
-(() => {
-    const button = document.getElementById("download-search-results");
-    if (!button) return;
-    const records = {{ results|tojson }};
-    const metadata = [
-        ["Export type", "Basic Search Results"],
-        ["Analysis date (UTC)", new Date().toISOString()],
-        ["Source", {{ result_source|tojson }}],
-        ["Search query", {{ query|tojson }}],
-        ["Record count", records.length]
-    ];
-    const cell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ").trim() + '"';
-    button.addEventListener("click", () => {
-        const columns = [...new Set(records.flatMap(record => Object.keys(record)))];
-        const rows = [
-            ...metadata.map(row => row.map(cell).join(",")),
-            [],
-            columns.map(cell).join(","),
-            ...records.map(record => columns.map(column => cell(record[column])).join(","))
-        ];
-        const blob = new Blob(["\uFEFF" + rows.map(row => Array.isArray(row) ? row.join(",") : "").join("\r\n")], {type:"text/csv;charset=utf-8"});
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = "basic-search-results.csv";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        URL.revokeObjectURL(url);
-    });
-})();
-</script>
-{% endif %}
+
 
 {% endblock %}
 
@@ -233,5 +199,41 @@ Results | epaData
         {% endif %}
     {% endif %}
 </section>
+
+{% if result_kind == "records" and results %}
+<script>
+(() => {
+    const button = document.getElementById("download-search-results");
+    if (!button) return;
+    const records = {{ results|tojson }};
+    const metadata = [
+        ["Export type", "Basic Search Results"],
+        ["Analysis date (UTC)", new Date().toISOString()],
+        ["Source", {{ result_source|tojson }}],
+        ["Search query", {{ query|tojson }}],
+        ["Record count", records.length]
+    ];
+    const cell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ").trim() + '"';
+    button.addEventListener("click", () => {
+        const columns = [...new Set(records.flatMap(record => Object.keys(record)))];
+        const rows = [
+            ...metadata.map(row => row.map(cell).join(",")),
+            [],
+            columns.map(cell).join(","),
+            ...records.map(record => columns.map(column => cell(record[column])).join(","))
+        ];
+        const blob = new Blob(["\uFEFF" + rows.map(row => Array.isArray(row) ? row.join(",") : "").join("\r\n")], {type:"text/csv;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "basic-search-results.csv";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    });
+})();
+</script>
+{% endif %}
 
 {% endblock %}
