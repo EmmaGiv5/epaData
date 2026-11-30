@@ -23,6 +23,58 @@
     let availableForecasts = [];
     let predictionAvailable = false;
     let availableAnalysis = null;
+
+    const pageStateKey = "epaPredictionPageState";
+
+    function savePageState() {
+        sessionStorage.setItem(pageStateKey, JSON.stringify({
+            state: stateSelect.value,
+            model: modelSelect.value,
+            predictionRows: resultsBody.innerHTML,
+            predictionStatus: status.textContent,
+            predictionError: status.getAttribute("aria-invalid"),
+            predictionAvailable,
+            availableForecasts,
+            historyRows: historyBody.innerHTML,
+            sensitivityRows: sensitivityBody.innerHTML,
+            findings: analysisFindings.innerHTML,
+            analysisStatus: analysisStatus.textContent,
+            analysisError: analysisStatus.getAttribute("aria-invalid"),
+            analysisHidden: analysisResults.hidden,
+            availableAnalysis,
+            variation: document.getElementById("analysis-variation").value,
+            steps: document.getElementById("analysis-steps").value
+        }));
+    }
+
+    function restorePageState() {
+        let saved;
+        try {
+            saved = JSON.parse(sessionStorage.getItem(pageStateKey) || "null");
+        } catch {
+            saved = null;
+        }
+        if (!saved) return;
+        stateSelect.value = saved.state || "";
+        modelSelect.value = saved.model || modelSelect.value;
+        resultsBody.innerHTML = saved.predictionRows || "";
+        status.textContent = saved.predictionStatus || "";
+        status.setAttribute("aria-invalid", saved.predictionError || "false");
+        predictionAvailable = Boolean(saved.predictionAvailable);
+        availableForecasts = saved.availableForecasts || [];
+        predictionChartButton.hidden = !predictionAvailable || !availableForecasts.length;
+        historyBody.innerHTML = saved.historyRows || "";
+        sensitivityBody.innerHTML = saved.sensitivityRows || "";
+        analysisFindings.innerHTML = saved.findings || "";
+        analysisStatus.textContent = saved.analysisStatus || "";
+        analysisStatus.setAttribute("aria-invalid", saved.analysisError || "false");
+        analysisResults.hidden = saved.analysisHidden !== false;
+        availableAnalysis = saved.availableAnalysis || null;
+        sensitivityChartButton.hidden = !availableAnalysis;
+        document.getElementById("analysis-variation").value = saved.variation || "20";
+        document.getElementById("analysis-steps").value = saved.steps || "5";
+    }
+
     const numberFormat = new Intl.NumberFormat(undefined, {
         maximumFractionDigits: 2,
     });
@@ -296,12 +348,14 @@
 
     predictionChartButton.addEventListener("click", () => {
         if (!availableForecasts.length) return;
+        savePageState();
         sessionStorage.setItem("epaPredictionChartData", JSON.stringify(availableForecasts));
         window.location.href = app.dataset.predictionChartUrl;
     });
 
     sensitivityChartButton.addEventListener("click", () => {
         if (!availableAnalysis) return;
+        savePageState();
         sessionStorage.setItem("epaSensitivityChartData", JSON.stringify(availableAnalysis));
         window.location.href = app.dataset.sensitivityChartUrl;
     });
@@ -340,6 +394,8 @@
             button.disabled = false;
         }
     });
+
+    restorePageState();
 
     analysisForm.addEventListener("submit", async event => {
         event.preventDefault();
