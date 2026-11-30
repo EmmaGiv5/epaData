@@ -375,6 +375,40 @@
         URL.revokeObjectURL(url);
     });
 
+    document.getElementById("export-analysis-results").addEventListener("click", () => {
+        if (!historyBody.rows.length && !sensitivityBody.rows.length) return;
+        const cell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\s+/g, " ").trim() + '"';
+        const tableRows = body => {
+            const head = [...body.parentElement.tHead.rows[0].cells].map(th => th.innerText);
+            const rows = [...body.rows].map(row => [...row.cells].map(td => td.innerText));
+            return [head, ...rows];
+        };
+        const metadata = [
+            ["Analysis", "State CO2 forecast analysis"],
+            ["Analysis date (UTC)", new Date().toISOString()],
+            ["Selected state", stateSelect.value || "All five states"],
+            ["Model", modelSelect.value],
+            ["Input variation (%)", document.getElementById("analysis-variation").value],
+            ["Sensitivity steps", document.getElementById("analysis-steps").value]
+        ];
+        const lines = [
+            ...metadata,
+            [],
+            ["Historical state context and forecast direction"],
+            ...tableRows(historyBody),
+            [],
+            ["Forecast response across the tested input range"],
+            ...tableRows(sensitivityBody)
+        ].map(row => row.map(cell).join(","));
+        const blob = new Blob(["\uFEFF" + lines.join("\r\n")], {type:"text/csv;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "state-co2-analysis.csv";
+        link.click();
+        URL.revokeObjectURL(url);
+    });
+
     predictionChartButton.addEventListener("click", () => {
         if (!availableForecasts.length) return;
         savePageState();
@@ -422,7 +456,8 @@
             renderForecasts(forecasts, !stateSelect.value, true);
             if (!forecasts.length) {
                 predictionAvailable = false;
-                predictionChartButton.hidden = true;\n                exportPredictionButton.hidden = true;
+                predictionChartButton.hidden = true;
+                exportPredictionButton.hidden = true;
             }
         } catch (error) {
             showStatus(error.message, true);

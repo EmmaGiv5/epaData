@@ -25,6 +25,9 @@
             <button class="button" id="render-visualization" type="button">
                 Visualize calculated results
             </button>
+            <button class="button" id="download-visualization" type="button">
+                Download chart (PNG)
+            </button>
             <p id="visualization-status" role="status"></p>
             <div style="position:relative;width:100%;height:430px;margin-top:20px;">
                 <canvas id="calculated-results-chart" aria-label="Calculated results chart"></canvas>
@@ -75,6 +78,16 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     let chart;
+    document.getElementById("download-visualization").addEventListener("click", () => {
+        if (!chart) {
+            status.textContent = "Render the chart first, then download it.";
+            return;
+        }
+        const link = document.createElement("a");
+        link.href = document.getElementById("calculated-results-chart").toDataURL("image/png");
+        link.download = "calculated-results-chart.png";
+        link.click();
+    });
     document.getElementById("render-visualization").addEventListener("click", () => {
         if (!labels.length) {
             status.textContent = "There are no numeric calculated values to visualize.";

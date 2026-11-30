@@ -1,32 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}Factored Calculation Results | epaData<script>
-function exportResultTable(name) {
-    const table = document.querySelector("section.hero table");
-    if (!table) return;
-    const csvCell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\s+/g, " ").trim() + '"';
-    const metadata = [
-        ["Analysis", name],
-        ["Analysis date (UTC)", new Date().toISOString()],
-        ["Dataset", {{ (selected_dataset if selected_dataset is defined else "EPA emissions data")|tojson }}],
-        ["Selected variable/metric", {{ (selected_variable if selected_variable is defined else selected_metric if selected_metric is defined else "TRACI impact categories")|tojson }}],
-        ["Filters/grouping", {{ (selected_group_by if selected_group_by is defined else selected_states|join(", ") if selected_states is defined else (calc_state|string ~ ", " ~ calc_year|string) if calc_state is defined else "")|tojson }}],
-        ["Derived indicator definition", "See calculation methodology displayed on results page."],
-        ["Pipeline version", "Not provided by this calculation."]
-    ];
-    const rows = [...table.rows].map(row => [...row.cells].map(cell => csvCell(cell.innerText)).join(","));
-    const csv = metadata.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n\r\n" + rows.join("\r\n");
-    const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv";
-    link.click();
-    URL.revokeObjectURL(url);
-}
-</script>
-
-{% endblock %}
+{% block title %}Factored Calculation Results | epaData{% endblock %}
 {% block header %}Factored Calculation Results{% endblock %}
 
 {% block content %}
@@ -187,4 +161,32 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 </script>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+function exportResultTable(name) {
+    const table = document.querySelector("section.hero table");
+    if (!table) return;
+    const csvCell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\s+/g, " ").trim() + '"';
+    const metadata = [
+        ["Analysis", name],
+        ["Analysis date (UTC)", new Date().toISOString()],
+        ["Dataset", {{ (selected_dataset if selected_dataset is defined else "EPA emissions data")|tojson }}],
+        ["Selected variable/metric", {{ (selected_variable if selected_variable is defined else selected_metric if selected_metric is defined else "TRACI impact categories")|tojson }}],
+        ["Filters/grouping", {{ (selected_group_by if selected_group_by is defined else selected_states|join(", ") if selected_states is defined else (calc_state|string ~ ", " ~ calc_year|string) if calc_state is defined else "")|tojson }}],
+        ["Derived indicator definition", "See calculation methodology displayed on results page."],
+        ["Pipeline version", "Not provided by this calculation."]
+    ];
+    const rows = [...table.rows].map(row => [...row.cells].map(cell => csvCell(cell.innerText)).join(","));
+    const csv = metadata.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n\r\n" + rows.join("\r\n");
+    const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = name.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".csv";
+    link.click();
+    URL.revokeObjectURL(url);
+}
+</script>
 {% endblock %}

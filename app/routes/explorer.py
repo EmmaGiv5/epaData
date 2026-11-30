@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app import db
 from app.models import AnnualRecord, Facility, Unit
+from app.services.export_service import csv_download
 
 from app.services.campd_service import (
     CAMPDServiceError,
@@ -68,6 +69,9 @@ COLUMN_CANDIDATES = {
     "nox_control": ["NOx Controls", "NOx Control"],
     "pm_control": ["PM Controls", "PM Control"],
 }
+
+# Safety cap for a single CSV export.
+EXPORT_ROW_LIMIT = 100000
 
 RESULT_FIELDS = (
     "source",
@@ -220,6 +224,7 @@ def results():
 @explorer_bp.route("/", methods=["GET"])
 def explorer():
     args = request.args
+    export_csv = args.get("export") == "csv"
 
     facility_name = args.get("facility", "").strip()
     state = args.get("state", "").strip()
@@ -503,7 +508,10 @@ def explorer():
             if selected_column("facility_name") is not None:
                 query = query.order_by(selected_column("facility_name").asc())
 
-            query = query.limit(per_page).offset((page - 1) * per_page)
+            if export_csv:
+                query = query.limit(EXPORT_ROW_LIMIT)
+            else:
+                query = query.limit(per_page).offset((page - 1) * per_page)
             result_rows = db.session.execute(query).mappings().all()
 
             # A small pagination object compatible with the existing template.
@@ -523,6 +531,13 @@ def explorer():
         # Convert SQLAlchemy mapping rows to dictionaries with the same keys
         # expected by the revised results table.
         records = [dict(row) for row in result_rows]
+
+        if export_csv:
+            return csv_download(
+                list(RESULT_FIELDS),
+                records,
+                "data-explorer-results.csv",
+            )
 
         years = []
         if year_column is not None:

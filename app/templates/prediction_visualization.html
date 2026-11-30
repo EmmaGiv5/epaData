@@ -9,6 +9,7 @@
         <a class="button" href="{{ back_url }}">← Back To Prediction</a>
     </div>
     <h1>{{ "Prediction" if chart_type == "prediction" else "Sensitivity" }} Visualization</h1>
+    <button class="button" type="button" id="download-prediction-chart" hidden>Download chart (PNG)</button>
     <p>{{ "Latest and predicted CO₂ emissions by state." if chart_type == "prediction" else "Predicted CO₂ response across the tested input variation." }}</p>
     <div style="position:relative;width:100%;height:480px;margin-top:20px;">
         <canvas id="prediction-visualization-chart" aria-label="{{ chart_type }} chart"></canvas>
@@ -66,6 +67,14 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     };
     new Chart(document.getElementById("prediction-visualization-chart"), config);
+    const downloadButton = document.getElementById("download-prediction-chart");
+    downloadButton.hidden = false;
+    downloadButton.addEventListener("click", () => {
+        const link = document.createElement("a");
+        link.href = document.getElementById("prediction-visualization-chart").toDataURL("image/png");
+        link.download = chartType + "-chart.png";
+        link.click();
+    });
 });
 </script>
 {% endblock %}

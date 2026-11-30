@@ -23,6 +23,8 @@ Data Explorer | epaData
             Records found: {{ records|length }}
         </p>
 
+        <button class="button" type="button" id="export-data-explorer">Export Results (CSV)</button>
+
         <div class="table-container">
 
             <table>
@@ -81,4 +83,34 @@ Data Explorer | epaData
 
 </div>
 
+{% endblock %}
+
+{% block scripts %}
+<script>
+(() => {
+    const button = document.getElementById("export-data-explorer");
+    if (!button) return;
+    const csvCell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\s+/g, " ").trim() + '"';
+    button.addEventListener("click", () => {
+        const table = document.querySelector(".table-container table");
+        if (!table) return;
+        const metadata = [
+            ["Export type", "Data Explorer"],
+            ["Export date (UTC)", new Date().toISOString()],
+            ["Record count", table.tBodies[0].rows.length]
+        ];
+        const rows = [...table.rows].map(row => [...row.cells].map(cell => csvCell(cell.innerText)).join(","));
+        const csv = metadata.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n\r\n" + rows.join("\r\n");
+        const blob = new Blob(["\uFEFF" + csv], {type: "text/csv;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "data-explorer-results.csv";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    });
+})();
+</script>
 {% endblock %}

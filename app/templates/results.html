@@ -1,12 +1,6 @@
 {% extends "base.html" %}
 
-{% block title %}
-Results | epaData
-
-
-}
-
-{% endblock %}
+{% block title %}Results | epaData{% endblock %}
 
 {% block header %}Results{% endblock %}
 
@@ -19,6 +13,8 @@ Results | epaData
             <button class="button" id="download-search-results" type="button">Download Results</button>
         {% elif result_kind == "campd" and campd_records %}
             <button class="button" id="download-campd-results" type="button">Download Results</button>
+        {% elif result_kind == "explorer" and records %}
+            <a class="button" href="{{ url_for('explorer.results', **dict(request.args.to_dict(), export='csv', page=none)) }}">Download Results (CSV)</a>
         {% endif %}
     </div>
 
@@ -280,6 +276,6 @@ Results | epaData
     });
 })();
 </script>
-{% endif %
+{% endif %}
 
 {% endblock %}
