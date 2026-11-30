@@ -1,6 +1,32 @@
 {% extends "base.html" %}
 
-{% block title %}{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }} | epaData{% endblock %}
+{% block title %}{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }} | epaData<script>
+function exportResultTable(name) {
+    const tables = [...document.querySelectorAll("section.hero table")];
+    if (!tables.length) return;
+    const csvCell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\s+/g, " ").trim() + '"';
+    const metadata = [
+        ["Analysis", name],
+        ["Analysis date (UTC)", new Date().toISOString()],
+        ["Dataset", {{ (analysis.source_label if analysis else "EPA emissions data")|tojson }}],
+        ["Selected variable", {{ (analysis.variable_label if analysis else "")|tojson }}],
+        ["Filters", {{ (analysis.selected if analysis else {})|tojson }}],
+        ["Derived indicators", "See methodology and summary statistics on results page."],
+        ["Pipeline version", "Not supplied by this calculation."]
+    ];
+    const tableData = tables.map((table, index) => [["Result table " + (index + 1)], ...[...table.rows].map(row => [...row.cells].map(cell => csvCell(cell.innerText)).join(","))].join("\r\n"));
+    const csv = metadata.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n\r\n" + tableData.join("\r\n\r\n");
+    const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "analysis-builder-results.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+}
+</script>
+
+{% endblock %}
 {% block header %}{{ "Analysis Builder Results" if show_results else "Analytical Dataset Builder" }}{% endblock %}
 {% block head %}
     {% if analysis and analysis.chart_type == "map" and analysis.map_markers %}
@@ -15,6 +41,7 @@
     <div class="back-navigation">
         <a class="button" href="{{ url_for('main.analysis_builder', **request.args.to_dict()) }}">← Back To Analysis Inputs</a>
         {% if analysis and not analysis_error %}
+        <button class="button" type="button" onclick="exportResultTable('Analysis Builder')">Export Results (CSV)</button>
         <a class="button" href="{{ url_for(
             'main.visualize',
             function='analysis-builder',
