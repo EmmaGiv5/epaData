@@ -23,6 +23,7 @@
         data-sensitivity-chart-url="{{ url_for('main.prediction_visualization', chart_type='sensitivity') }}"
         data-states="{{ states|join(',') }}"
     >
+        <button class="button" id="export-prediction-results" type="button" hidden>Export Prediction Results (CSV)</button>
         <form id="prediction-form" class="prediction-controls">
             <label for="prediction-state">State(s) to forecast</label>
             <select id="prediction-state" name="state">
