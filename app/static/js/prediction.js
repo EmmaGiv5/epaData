@@ -75,7 +75,8 @@
         const results = analysis.results;
         renderForecasts(
             results.map(result => result.forecast),
-            !stateSelect.value
+            !stateSelect.value,
+            false
         );
         const forecastUp = results
             .filter(result => result.forecast.predicted_co2 > result.forecast.latest_co2)
@@ -256,9 +257,9 @@
         resultsBody.append(row);
     }
 
-    function renderForecasts(forecasts, allStates) {
+    function renderForecasts(forecasts, allStates, showChartButton = false) {
         availableForecasts = forecasts;
-        predictionChartButton.hidden = forecasts.length === 0;
+        predictionChartButton.hidden = !showChartButton || forecasts.length === 0;
         const forecastsByState = new Map(
             forecasts.map(forecast => [forecast.state, forecast])
         );
@@ -293,44 +294,16 @@
     }
 
     predictionChartButton.addEventListener("click", () => {
-        if (!availableForecasts.length || typeof Chart === "undefined") return;
-        predictionChartWrap.hidden = false;
-        if (predictionChart) predictionChart.destroy();
-        predictionChart = new Chart(document.getElementById("prediction-chart"), {
-            type: "bar",
-            data: {
-                labels: availableForecasts.map(item => item.state),
-                datasets: [
-                    { label: "Latest CO₂", data: availableForecasts.map(item => item.latest_co2) },
-                    { label: "Predicted CO₂", data: availableForecasts.map(item => item.predicted_co2) }
-                ]
-            },
-            options: { responsive: true, scales: { y: { beginAtZero: true, title: { display: true, text: "CO₂ (short tons)" } } } }
-        });
+        if (!availableForecasts.length) return;
+        sessionStorage.setItem("epaPredictionChartData", JSON.stringify(availableForecasts));
+        window.location.href = app.dataset.predictionChartUrl;
     });
 
     sensitivityChartButton.addEventListener("click", () => {
-        if (!availableAnalysis || typeof Chart === "undefined") return;
-        sensitivityChartWrap.hidden = false;
-        if (sensitivityChart) sensitivityChart.destroy();
-        sensitivityChart = new Chart(document.getElementById("sensitivity-chart"), {
-            type: "line",
-            data: {
-                datasets: (availableAnalysis.results || []).map(result => ({
-                    label: result.forecast.state,
-                    data: result.sensitivity.points.map(point => ({ x: point.co2_change_percent, y: point.predicted_co2 }))
-                }))
-            },
-            options: {
-                responsive: true,
-                scales: {
-                    x: { type: "linear", title: { display: true, text: "Input CO₂ change (%)" } },
-                    y: { title: { display: true, text: "Predicted CO₂ (short tons)" } }
-                }
-            }
-        });
+        if (!availableAnalysis) return;
+        sessionStorage.setItem("epaSensitivityChartData", JSON.stringify(availableAnalysis));
+        window.location.href = app.dataset.sensitivityChartUrl;
     });
-
     form.addEventListener("submit", async event => {
         event.preventDefault();
         resultsBody.replaceChildren();
@@ -358,7 +331,7 @@
             }
 
             const forecasts = Array.isArray(body) ? body : [body];
-            renderForecasts(forecasts, !stateSelect.value);
+            renderForecasts(forecasts, !stateSelect.value, true);
         } catch (error) {
             showStatus(error.message, true);
         } finally {
