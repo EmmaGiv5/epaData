@@ -21,6 +21,7 @@
     let predictionChart;
     let sensitivityChart;
     let availableForecasts = [];
+    let predictionAvailable = false;
     let availableAnalysis = null;
     const numberFormat = new Intl.NumberFormat(undefined, {
         maximumFractionDigits: 2,
@@ -259,7 +260,7 @@
 
     function renderForecasts(forecasts, allStates, showChartButton = false) {
         availableForecasts = forecasts;
-        predictionChartButton.hidden = !showChartButton || forecasts.length === 0;
+        predictionChartButton.hidden = !predictionAvailable || forecasts.length === 0;
         const forecastsByState = new Map(
             forecasts.map(forecast => [forecast.state, forecast])
         );
@@ -331,6 +332,7 @@
             }
 
             const forecasts = Array.isArray(body) ? body : [body];
+            predictionAvailable = forecasts.length > 0;
             renderForecasts(forecasts, !stateSelect.value, true);
         } catch (error) {
             showStatus(error.message, true);
