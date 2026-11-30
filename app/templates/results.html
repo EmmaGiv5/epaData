@@ -4,6 +4,48 @@
 Results | epaData
 
 
+{% if result_kind == "campd" and campd_records %}
+<script>
+(() => {
+    const button = document.getElementById("download-campd-results");
+    if (!button) return;
+    const records = {{ campd_records|tojson }};
+    const columns = {{ campd_columns|tojson }};
+    const metadata = [
+        ["Export type", "Live CAMPD Search Results"],
+        ["Analysis date (UTC)", new Date().toISOString()],
+        ["Dataset", {{ campd_dataset|tojson }}],
+        ["State", {{ campd_state|tojson }}],
+        ["Year", {{ campd_year|tojson }}],
+        ["Facility ID", {{ campd_oris_code|tojson }}],
+        ["Begin date", {{ campd_begin_date|tojson }}],
+        ["End date", {{ campd_end_date|tojson }}],
+        ["Page", {{ campd_page|tojson }}],
+        ["Records on page", records.length],
+        ["Total matching records", {{ campd_total|tojson }}]
+    ];
+    const cell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ").trim() + '"';
+    button.addEventListener("click", () => {
+        const rows = [
+            ...metadata.map(row => row.map(cell).join(",")),
+            [],
+            columns.map(cell).join(","),
+            ...records.map(record => columns.map(column => cell(record[column])).join(","))
+        ];
+        const blob = new Blob(["\\uFEFF" + rows.map(row => Array.isArray(row) ? row.join(",") : row).join("\\r\\n")], {type:"text/csv;charset=utf-8"});
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "live-campd-results-page-{{ campd_page }}.csv";
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+    });
+})();
+</script>
+{% endif %}
+
 {% endblock %}
 
 {% block header %}Results{% endblock %}
@@ -15,6 +57,8 @@ Results | epaData
         <a class="button" href="{{ back_url }}"> ←  Back To Search</a>
         {% if result_kind == "records" and results %}
             <button class="button" id="download-search-results" type="button">Download Results</button>
+        {% elif result_kind == "campd" and campd_records %}
+            <button class="button" id="download-campd-results" type="button">Download Results</button>
         {% endif %}
     </div>
 
@@ -207,10 +251,10 @@ Results | epaData
     if (!button) return;
     const records = {{ results|tojson }};
     const metadata = [
-        ["Export type", "Basic Search Results"],
+        ["Export type", {{ result_title|tojson }}],
         ["Analysis date (UTC)", new Date().toISOString()],
         ["Source", {{ result_source|tojson }}],
-        ["Search query", {{ query|tojson }}],
+        ["Search query / filters", {{ (query if query is defined else request.args.to_dict())|tojson }}],
         ["Record count", records.length]
     ];
     const cell = value => '"' + String(value ?? "").replace(/"/g, '""').replace(/\r?\n/g, " ").trim() + '"';
@@ -226,7 +270,7 @@ Results | epaData
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = "basic-search-results.csv";
+        link.download = {{ (result_title|lower|replace(" ", "-"))|tojson }} + "-results.csv";
         document.body.appendChild(link);
         link.click();
         link.remove();
