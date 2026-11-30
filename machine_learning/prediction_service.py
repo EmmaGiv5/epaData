@@ -1,90 +1,176 @@
 """Load saved models once and make predictions from them."""
 
-import math
-from functools import lru_cache
-
 import joblib
-import numpy as np
 import pandas as pd
+from sqlalchemy import text
 
-from machine_learning import config
-from machine_learning.data_preparation import coerce_frame
+from app import db
+from machine_learning.config import (
+    ANALYSIS_STATES,
+    FEATURES,
+    MODEL_DIR,
+    MODEL_NAMES,
+)
+from machine_learning.data_preparation import get_forecast_data
 
 
-@lru_cache(maxsize=None)
-def load_model(name, pollutant=config.DEFAULT_POLLUTANT):
-    if name not in config.MODEL_NAMES:
-        raise ValueError(f"Unknown model: {name}")
-    path = config.MODEL_DIR / config.model_filename(pollutant, name)
-    if not path.exists():
-        raise FileNotFoundError(
-            f"The {config.POLLUTANTS[pollutant]['label']} model '{name}' "
-            "has not been trained yet. Run train_models.py."
+def get_latest_state_data():
+    rows = db.session.execute(
+        text(
+            """
+            SELECT
+                "State" AS state,
+                "Year" AS year,
+                "CO2 Mass (short tons)" AS co2_mass
+            FROM public.calc_data_annual
+            ORDER BY "State", "Year"
+            """
         )
-    saved = joblib.load(path)
-    if saved.get("pipeline_version") != config.PIPELINE_VERSION:
-        raise FileNotFoundError(
-            f"Model '{name}' is outdated for the current regional analysis. "
-            "Run train_models.py to retrain it."
-        )
-    return saved
+    ).mappings().all()
+
+    frame = pd.DataFrame(rows)
+
+    if frame.empty:
+        return frame
+
+    frame["state"] = frame["state"].astype("string").str.strip().str.upper()
+    frame["year"] = pd.to_numeric(frame["year"], errors="coerce")
+    frame["co2_mass"] = pd.to_numeric(frame["co2_mass"], errors="coerce")
+
+    frame = frame.dropna(subset=["state", "year", "co2_mass"])
+    frame = frame[frame["state"].isin(ANALYSIS_STATES)]
+    frame = frame[frame["co2_mass"] >= 0]
+    frame["year"] = frame["year"].astype(int)
+
+    frame = frame.sort_values(["state", "year"])
+    return frame.drop_duplicates(subset=["state", "year"], keep="last")
 
 
-def clear_cache():
-    """Call after retraining while the app is running."""
-    load_model.cache_clear()
+def get_state_baselines():
+    frame = get_latest_state_data()
 
+    if frame.empty:
+        return []
 
-def available_models(pollutant=config.DEFAULT_POLLUTANT):
-    if pollutant not in config.POLLUTANTS:
-        raise ValueError(f"Unknown pollutant: {pollutant}")
+    latest = frame.groupby("state", as_index=False).tail(1)
+    latest = latest.sort_values("state")
+
     return [
-        name for name in config.MODEL_NAMES
-        if (config.MODEL_DIR / config.model_filename(pollutant, name)).exists()
+        {
+            "state": row.state,
+            "latest_year": int(row.year),
+            "latest_co2": float(row.co2_mass),
+        }
+        for row in latest.itertuples(index=False)
     ]
 
 
-def normalize_inputs(raw):
-    """Validate user-supplied inputs. Missing numbers stay NaN (the pipeline
-    imputes them); they are never silently turned into zero."""
-    clean = {}
-    for key in config.NUMERIC_FEATURES:
-        value = raw.get(key)
-        if value is None or value == "":
-            clean[key] = float("nan")
-            continue
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            raise ValueError(f"{config.VARIABLES[key]['label']} must be a number.")
-        if not math.isfinite(number) or number < 0:
-            raise ValueError(
-                f"{config.VARIABLES[key]['label']} must be a non-negative number."
-            )
-        clean[key] = number
-    for key in config.CATEGORICAL_FEATURES:
-        value = raw.get(key)
-        clean[key] = str(value).strip() if value not in (None, "") else None
-    return clean
+def get_state_baseline(state):
+    state = state.strip().upper()
+
+    if state not in ANALYSIS_STATES:
+        raise ValueError(f"Unsupported state: {state}")
+
+    baselines = get_state_baselines()
+    for baseline in baselines:
+        if baseline["state"] == state:
+            return baseline
+
+    return None
 
 
-def predict_rows(name, rows, pollutant=config.DEFAULT_POLLUTANT):
-    saved = load_model(name, pollutant)
-    frame = coerce_frame(pd.DataFrame(rows)[saved["features"]])
-    return np.asarray(saved["model"].predict(frame), dtype=float)
+def _load_model(model_name):
+    if model_name not in MODEL_NAMES:
+        raise ValueError(f"Unknown model: {model_name}")
 
+    model_path = MODEL_DIR / f"state_co2_{model_name}.joblib"
 
-def predict_all(inputs, pollutant=config.DEFAULT_POLLUTANT):
-    """Predict next-year emissions for a pollutant from every trained model."""
-    if pollutant not in config.POLLUTANTS:
-        raise ValueError(f"Unknown pollutant: {pollutant}")
-    clean = normalize_inputs(inputs)
-    names = available_models(pollutant)
-    if not names:
+    if not model_path.exists():
         raise FileNotFoundError(
-            f"No trained {config.POLLUTANTS[pollutant]['label']} models found. "
-            "Run train_models.py."
+            f"Model file not found: {model_path}. Train the models first."
         )
+
+    return joblib.load(model_path)
+
+
+def predict_state(state, model_name="ridge"):
+    baseline = get_state_baseline(state)
+
+    if baseline is None:
+        raise ValueError(f"No CO2 data found for state {state.upper()}.")
+
+    model = _load_model(model_name)
+
+    input_frame = pd.DataFrame(
+        [
+            {
+                "state": baseline["state"],
+                "co2_mass_prev": baseline["latest_co2"],
+            }
+        ],
+        columns=FEATURES,
+    )
+
+    prediction = float(model.predict(input_frame)[0])
+
     return {
-        name: float(predict_rows(name, [clean], pollutant)[0]) for name in names
+        "state": baseline["state"],
+        "latest_year": baseline["latest_year"],
+        "target_year": baseline["latest_year"] + 1,
+        "latest_co2": baseline["latest_co2"],
+        "predicted_co2": max(0.0, prediction),
+        "persistence_prediction": baseline["latest_co2"],
+        "model": model_name,
+        "model_name": MODEL_NAMES[model_name],
+        "unit": "short tons",
     }
+
+
+def predict_all_states(model_name="ridge"):
+    return [
+        predict_state(state, model_name=model_name)
+        for state in ANALYSIS_STATES
+        if get_state_baseline(state) is not None
+    ]
+
+
+def get_model_metrics():
+    metrics_path = MODEL_DIR / "state_co2_metrics.json"
+
+    if not metrics_path.exists():
+        return {
+            "message": "Metrics are not available yet. Train the models first."
+        }
+
+    import json
+
+    with metrics_path.open("r", encoding="utf-8") as file:
+        return json.load(file)
+
+
+def get_persistence_baseline_metrics():
+    frame = get_forecast_data()
+
+    if frame.empty:
+        return {}
+
+    frame = frame.dropna(subset=["co2_mass_prev", "co2_mass_next"])
+    results = {}
+
+    for label, year in (("validation_2024", 2024), ("test_2025", 2025)):
+        subset = frame[frame["target_year"] == year]
+
+        if subset.empty:
+            results[label] = None
+            continue
+
+        actual = subset["co2_mass_next"].astype(float)
+        predicted = subset["co2_mass_prev"].astype(float)
+
+        results[label] = {
+            "rows": int(len(subset)),
+            "mae": float((actual - predicted).abs().mean()),
+            "rmse": float(((actual - predicted) ** 2).mean() ** 0.5),
+        }
+
+    return results

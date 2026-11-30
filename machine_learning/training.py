@@ -7,179 +7,172 @@ Split (by the year being predicted):
 """
 
 import json
-import math
-from datetime import datetime, timezone
 
 import joblib
 import numpy as np
-from sklearn.compose import ColumnTransformer, TransformedTargetRegressor
-from sklearn.dummy import DummyRegressor
+import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.impute import SimpleImputer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from machine_learning import config
-from machine_learning.data_preparation import (
-    coerce_frame,
-    get_forecast_data,
-    restrict_to_analysis_states,
+from machine_learning.config import (
+    CATEGORICAL_FEATURES,
+    FEATURES,
+    MODEL_DIR,
+    MODEL_NAMES,
+    NUMERIC_FEATURES,
+    TARGET,
 )
+from machine_learning.data_preparation import get_forecast_data
 
 
-def candidate_models():
-    return {
-        "baseline_median": DummyRegressor(strategy="median"),
-        "ridge": Ridge(alpha=1.0),
-        "random_forest": RandomForestRegressor(
-            n_estimators=200, min_samples_leaf=2, random_state=42, n_jobs=-1
-        ),
-    }
-
-
-def build_pipeline(regressor):
-    """Shared preprocessing. log1p makes the skewed MWh/ton values well behaved,
-    and the target is modeled in log space then converted back to short tons."""
-    numeric = Pipeline([
-        ("impute", SimpleImputer(strategy="median")),
-        ("log", FunctionTransformer(np.log1p, validate=False)),
-        ("scale", StandardScaler()),
-    ])
-    categorical = Pipeline([
-        ("impute", SimpleImputer(strategy="most_frequent")),
-        ("onehot", OneHotEncoder(handle_unknown="ignore")),
-    ])
-    preprocessing = ColumnTransformer([
-        ("numeric", numeric, config.NUMERIC_FEATURES),
-        ("categorical", categorical, config.CATEGORICAL_FEATURES),
-    ])
-    return TransformedTargetRegressor(
-        regressor=Pipeline([("preprocessing", preprocessing), ("regressor", regressor)]),
-        func=np.log1p,
-        inverse_func=np.expm1,
-    )
-
-
-def evaluate(y_true, y_pred):
-    y_true = np.asarray(y_true, dtype=float)
-    y_pred = np.asarray(y_pred, dtype=float)
-    nonzero = y_true != 0
-    mape = (
-        float(np.mean(np.abs((y_true[nonzero] - y_pred[nonzero]) / y_true[nonzero])) * 100)
-        if nonzero.any() else None
-    )
-    return {
-        "mae": float(mean_absolute_error(y_true, y_pred)),
-        "rmse": float(math.sqrt(mean_squared_error(y_true, y_pred))),
-        "r2": float(r2_score(y_true, y_pred)),
-        "mape": mape,
-        "n": int(len(y_true)),
-    }
-
-
-def _simple_params(regressor):
-    return {
-        key: value for key, value in regressor.get_params().items()
-        if isinstance(value, (int, float, str, bool, type(None)))
-    }
-
-
-def train_all(df=None, model_dir=None):
-    df = get_forecast_data() if df is None else df
-    df = restrict_to_analysis_states(df)
-    if df.empty:
-        raise ValueError(
-            "No annual forecast records were found for "
-            f"{', '.join(config.ANALYSIS_STATES)}."
-        )
-    model_dir = config.MODEL_DIR if model_dir is None else model_dir
-    model_dir.mkdir(parents=True, exist_ok=True)
-
-    summaries = []
-    for pollutant_name, pollutant in config.POLLUTANTS.items():
-        target, previous = pollutant["target"], pollutant["previous"]
-        pollutant_df = df.dropna(subset=[target, previous])
-        pollutant_df = pollutant_df[
-            (pollutant_df[target] >= 0) & (pollutant_df[previous] >= 0)
+def _make_pipeline(model_name):
+    numeric_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="median")),
+            ("scaler", StandardScaler()),
         ]
-        target_years = sorted(
-            int(year) for year in pollutant_df["target_year"].unique()
+    )
+
+    categorical_pipeline = Pipeline(
+        steps=[
+            ("imputer", SimpleImputer(strategy="most_frequent")),
+            ("encoder", OneHotEncoder(handle_unknown="ignore")),
+        ]
+    )
+
+    preprocessing = ColumnTransformer(
+        transformers=[
+            ("numeric", numeric_pipeline, NUMERIC_FEATURES),
+            ("categorical", categorical_pipeline, CATEGORICAL_FEATURES),
+        ]
+    )
+
+    if model_name == "ridge":
+        estimator = Ridge(alpha=1.0)
+    elif model_name == "random_forest":
+        estimator = RandomForestRegressor(
+            n_estimators=300,
+            random_state=42,
+            min_samples_leaf=1,
+            n_jobs=-1,
         )
-        if len(target_years) < 3:
-            continue
+    else:
+        raise ValueError(f"Unknown model: {model_name}")
 
-        test_year, val_year = target_years[-1], target_years[-2]
-        train = pollutant_df[pollutant_df["target_year"] < val_year]
-        val = pollutant_df[pollutant_df["target_year"] == val_year]
-        test = pollutant_df[pollutant_df["target_year"] == test_year]
+    return Pipeline(
+        steps=[
+            ("preprocessing", preprocessing),
+            ("model", estimator),
+        ]
+    )
 
-        X_train = coerce_frame(train[config.FEATURES])
-        y_train = train[target]
-        train_ranges = {
-            column: [float(X_train[column].min()), float(X_train[column].max())]
-            for column in config.NUMERIC_FEATURES
-        }
-        categories = {
-            column: sorted(str(v) for v in X_train[column].dropna().unique())
-            for column in config.CATEGORICAL_FEATURES
-        }
-        persistence = {
-            "validation": evaluate(val[target], val[previous]),
-            "test": evaluate(test[target], test[previous]),
-        }
 
-        for name, regressor in candidate_models().items():
-            model = build_pipeline(regressor)
-            model.fit(X_train, y_train)
+def _calculate_metrics(actual, predicted):
+    actual = np.asarray(actual, dtype=float)
+    predicted = np.asarray(predicted, dtype=float)
 
-            metrics = {
-                "validation": evaluate(
-                    val[target], model.predict(coerce_frame(val[config.FEATURES]))
-                ),
-                "test": evaluate(
-                    test[target], model.predict(coerce_frame(test[config.FEATURES]))
-                ),
-            }
+    metrics = {
+        "mae": float(mean_absolute_error(actual, predicted)),
+        "rmse": float(np.sqrt(mean_squared_error(actual, predicted))),
+    }
 
-            artifact = {
-                "name": name,
-                "label": config.MODEL_NAMES[name],
-                "pollutant": pollutant_name,
-                "pollutant_label": pollutant["label"],
-                "model": model,
-                "features": config.FEATURES,
-                "target": target,
-                "metrics": metrics,
-                "persistence": persistence,
-                "train_target_years": [
-                    int(train["target_year"].min()),
-                    int(train["target_year"].max()),
-                ],
-                "validation_year": val_year,
-                "test_year": test_year,
-                "train_rows": int(len(train)),
-                "training_states": list(config.ANALYSIS_STATES),
-                "train_ranges": train_ranges,
-                "categories": categories,
-                "params": _simple_params(regressor),
-                "pipeline_version": config.PIPELINE_VERSION,
-                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            }
-            joblib.dump(
-                artifact,
-                model_dir / config.model_filename(pollutant_name, name),
-            )
-            summaries.append({k: v for k, v in artifact.items() if k != "model"})
+    if len(actual) >= 2:
+        metrics["r2"] = float(r2_score(actual, predicted))
+    else:
+        metrics["r2"] = None
 
-    if not summaries:
+    return metrics
+
+
+def train_all():
+    frame = get_forecast_data()
+
+    if frame.empty:
         raise ValueError(
-            "No pollutant has enough non-missing annual data for a "
-            "chronological train/validation/test split in the selected states."
+            "No consecutive state-year CO2 records were found. "
+            "Check calc_data_annual and the configured analysis states."
         )
 
-    with open(model_dir / "metadata.json", "w", encoding="utf-8") as handle:
-        json.dump(summaries, handle, indent=2, default=str)
+    frame = frame.dropna(subset=FEATURES + [TARGET]).copy()
+    frame["target_year"] = pd.to_numeric(frame["target_year"], errors="coerce")
+    frame = frame.dropna(subset=["target_year"])
+    frame["target_year"] = frame["target_year"].astype(int)
 
-    return summaries
+    train = frame[frame["target_year"] < 2024].copy()
+    validation = frame[frame["target_year"] == 2024].copy()
+    test = frame[frame["target_year"] == 2025].copy()
+
+    if train.empty:
+        raise ValueError("No training records exist for target years before 2024.")
+
+    MODEL_DIR.mkdir(parents=True, exist_ok=True)
+
+    results = {
+        "training_rows": int(len(train)),
+        "validation_rows": int(len(validation)),
+        "test_rows": int(len(test)),
+        "models": {},
+    }
+
+    for model_name in MODEL_NAMES:
+        pipeline = _make_pipeline(model_name)
+
+        X_train = train[FEATURES]
+        y_train = train[TARGET].astype(float)
+        pipeline.fit(X_train, y_train)
+
+        model_results = {}
+
+        if not validation.empty:
+            validation_predictions = pipeline.predict(validation[FEATURES])
+            model_results["validation_2024"] = _calculate_metrics(
+                validation[TARGET],
+                validation_predictions,
+            )
+
+        if not test.empty:
+            test_predictions = pipeline.predict(test[FEATURES])
+            model_results["test_2025"] = _calculate_metrics(
+                test[TARGET],
+                test_predictions,
+            )
+
+        model_path = MODEL_DIR / f"state_co2_{model_name}.joblib"
+        joblib.dump(pipeline, model_path)
+
+        results["models"][model_name] = {
+            "display_name": MODEL_NAMES[model_name],
+            "model_path": str(model_path),
+            "metrics": model_results,
+        }
+
+    baseline_results = {}
+
+    if not validation.empty:
+        baseline_results["validation_2024"] = _calculate_metrics(
+            validation[TARGET],
+            validation["co2_mass_prev"],
+        )
+
+    if not test.empty:
+        baseline_results["test_2025"] = _calculate_metrics(
+            test[TARGET],
+            test["co2_mass_prev"],
+        )
+
+    results["persistence_baseline"] = baseline_results
+
+    metrics_path = MODEL_DIR / "state_co2_metrics.json"
+    with metrics_path.open("w", encoding="utf-8") as file:
+        json.dump(results, file, indent=2)
+
+    return results
+
+
+if __name__ == "__main__":
+    print(json.dumps(train_all(), indent=2))
