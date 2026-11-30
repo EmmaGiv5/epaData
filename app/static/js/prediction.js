@@ -312,7 +312,9 @@
 
     function renderForecasts(forecasts, allStates, showChartButton = false) {
         availableForecasts = forecasts;
-        predictionChartButton.hidden = !predictionAvailable || forecasts.length === 0;
+        if (showChartButton) {
+            predictionChartButton.hidden = !predictionAvailable || forecasts.length === 0;
+        }
         const forecastsByState = new Map(
             forecasts.map(forecast => [forecast.state, forecast])
         );
@@ -361,6 +363,9 @@
     });
     form.addEventListener("submit", async event => {
         event.preventDefault();
+        predictionAvailable = false;
+        predictionChartButton.hidden = true;
+        availableForecasts = [];
         resultsBody.replaceChildren();
         showStatus("Calculating state CO₂ forecast…");
         const button = form.querySelector("button[type='submit']");
@@ -388,6 +393,10 @@
             const forecasts = Array.isArray(body) ? body : [body];
             predictionAvailable = forecasts.length > 0;
             renderForecasts(forecasts, !stateSelect.value, true);
+            if (!forecasts.length) {
+                predictionAvailable = false;
+                predictionChartButton.hidden = true;
+            }
         } catch (error) {
             showStatus(error.message, true);
         } finally {
