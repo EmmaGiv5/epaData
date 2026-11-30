@@ -44,6 +44,9 @@
             Choose a state and model, then select Predict.
         </p>
 
+        <button class="button" id="show-prediction-chart" type="button" hidden>Visualize prediction results</button>
+        <div id="prediction-chart-wrap" hidden><canvas id="prediction-chart" role="img" aria-label="Latest and predicted CO₂ by state"></canvas></div>
+
         <div class="prediction-table-wrap">
             <table>
                 <caption>State CO₂ forecasts</caption>
@@ -103,6 +106,8 @@
             </p>
 
             <div id="analysis-results" hidden>
+                <button class="button" id="show-sensitivity-chart" type="button" hidden>Visualize sensitivity results</button>
+                <div id="sensitivity-chart-wrap" hidden><canvas id="sensitivity-chart" role="img" aria-label="Sensitivity of predicted CO₂ to input changes"></canvas></div>
                 <h3>Findings</h3>
                 <div id="analysis-findings" class="finding-grid"></div>
 
@@ -246,5 +251,6 @@
         .finding-grid { grid-template-columns: 1fr; }
     }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script defer src="{{ url_for('static', filename='js/prediction.js') }}"></script>
 {% endblock %}
