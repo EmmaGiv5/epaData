@@ -14,6 +14,14 @@
     const historyBody = document.getElementById("history-results");
     const sensitivityBody = document.getElementById("sensitivity-results");
     const expectedStates = app.dataset.states.split(",").filter(Boolean);
+    const predictionChartButton = document.getElementById("show-prediction-chart");
+    const predictionChartWrap = document.getElementById("prediction-chart-wrap");
+    const sensitivityChartButton = document.getElementById("show-sensitivity-chart");
+    const sensitivityChartWrap = document.getElementById("sensitivity-chart-wrap");
+    let predictionChart;
+    let sensitivityChart;
+    let availableForecasts = [];
+    let availableAnalysis = null;
     const numberFormat = new Intl.NumberFormat(undefined, {
         maximumFractionDigits: 2,
     });
@@ -58,6 +66,8 @@
     }
 
     function renderAnalysis(analysis) {
+        availableAnalysis = analysis;
+        sensitivityChartButton.hidden = false;
         historyBody.replaceChildren();
         sensitivityBody.replaceChildren();
         analysisFindings.replaceChildren();
@@ -247,6 +257,8 @@
     }
 
     function renderForecasts(forecasts, allStates) {
+        availableForecasts = forecasts;
+        predictionChartButton.hidden = forecasts.length === 0;
         const forecastsByState = new Map(
             forecasts.map(forecast => [forecast.state, forecast])
         );
@@ -279,6 +291,45 @@
                 : `Forecast ready for ${stateSelect.value}${year ? ` for ${year}` : ""}.`
         );
     }
+
+    predictionChartButton.addEventListener("click", () => {
+        if (!availableForecasts.length || typeof Chart === "undefined") return;
+        predictionChartWrap.hidden = false;
+        if (predictionChart) predictionChart.destroy();
+        predictionChart = new Chart(document.getElementById("prediction-chart"), {
+            type: "bar",
+            data: {
+                labels: availableForecasts.map(item => item.state),
+                datasets: [
+                    { label: "Latest CO₂", data: availableForecasts.map(item => item.latest_co2) },
+                    { label: "Predicted CO₂", data: availableForecasts.map(item => item.predicted_co2) }
+                ]
+            },
+            options: { responsive: true, scales: { y: { beginAtZero: true, title: { display: true, text: "CO₂ (short tons)" } } } }
+        });
+    });
+
+    sensitivityChartButton.addEventListener("click", () => {
+        if (!availableAnalysis || typeof Chart === "undefined") return;
+        sensitivityChartWrap.hidden = false;
+        if (sensitivityChart) sensitivityChart.destroy();
+        sensitivityChart = new Chart(document.getElementById("sensitivity-chart"), {
+            type: "line",
+            data: {
+                datasets: (availableAnalysis.results || []).map(result => ({
+                    label: result.forecast.state,
+                    data: result.sensitivity.points.map(point => ({ x: point.co2_change_percent, y: point.predicted_co2 }))
+                }))
+            },
+            options: {
+                responsive: true,
+                scales: {
+                    x: { type: "linear", title: { display: true, text: "Input CO₂ change (%)" } },
+                    y: { title: { display: true, text: "Predicted CO₂ (short tons)" } }
+                }
+            }
+        });
+    });
 
     form.addEventListener("submit", async event => {
         event.preventDefault();
