@@ -296,7 +296,7 @@ def test_prediction_api_rejects_unknown_pollutant():
     assert "CO2, SOX, or NOX" in response.get_json()["error"]
 
 
-def test_comparison_results_include_prediction_panel():
+def test_comparison_results_link_to_state_prediction_page():
     template_folder = Path(__file__).resolve().parents[1] / "app" / "templates"
     app = Flask(__name__, template_folder=str(template_folder))
     app.register_blueprint(main_bp)
@@ -334,9 +334,5 @@ def test_comparison_results_include_prediction_panel():
             }],
         )
 
-    assert "Next-year emissions prediction" in html
-    assert 'option value="co2">CO2' in html
-    assert 'option value="sox">SOX' in html
-    assert 'option value="nox">NOX' in html
-    assert 'data-api-root="/api/ml"' in html
-    assert "/static/js/ml_panel.js" in html
+    assert "Predict next-year state CO₂" in html
+    assert 'href="/prediction"' in html

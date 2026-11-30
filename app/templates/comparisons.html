@@ -131,7 +131,11 @@ Comparisons | epaData
 </section>
 
 {% if summaries %}
-{%include "_model_panel.html" %}
+    <p>
+        <a class="button" href="{{ url_for('main.prediction') }}">
+            Predict next-year state CO₂
+        </a>
+    </p>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script>
         const comparisonRows = {{ summaries | tojson }};

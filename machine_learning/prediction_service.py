@@ -79,6 +79,94 @@ def get_state_baseline(state):
     return None
 
 
+def get_state_history_summary(state):
+    if not isinstance(state, str):
+        raise ValueError("A state abbreviation is required.")
+    state = state.strip().upper()
+
+    if state not in ANALYSIS_STATES:
+        raise ValueError(f"Unsupported state: {state}")
+
+    frame = get_latest_state_data()
+    if frame.empty:
+        raise ValueError(f"No CO2 history found for state {state}.")
+
+    history = frame[frame["state"] == state].sort_values("year")
+
+    if history.empty:
+        raise ValueError(f"No CO2 history found for state {state}.")
+
+    rows = history[["year", "co2_mass"]].to_dict("records")
+    annual_changes = []
+
+    for previous, current in zip(rows, rows[1:]):
+        if current["year"] != previous["year"] + 1 or previous["co2_mass"] <= 0:
+            continue
+
+        annual_changes.append(
+            {
+                "year": int(current["year"]),
+                "change_percent": float(
+                    (current["co2_mass"] / previous["co2_mass"] - 1) * 100
+                ),
+            }
+        )
+
+    first = rows[0]
+    latest = rows[-1]
+    net_change = None
+    if first["co2_mass"] > 0:
+        net_change = float(
+            (latest["co2_mass"] / first["co2_mass"] - 1) * 100
+        )
+
+    unusual_observations = []
+    median_annual_change = None
+    outlier_assessment_available = len(annual_changes) >= 4
+
+    if annual_changes:
+        changes = pd.Series(
+            [row["change_percent"] for row in annual_changes],
+            dtype="float64",
+        )
+        median_annual_change = float(changes.median())
+
+        if outlier_assessment_available:
+            lower_quartile = float(changes.quantile(0.25))
+            upper_quartile = float(changes.quantile(0.75))
+            interquartile_range = upper_quartile - lower_quartile
+            lower_fence = lower_quartile - 1.5 * interquartile_range
+            upper_fence = upper_quartile + 1.5 * interquartile_range
+            unusual_observations = [
+                row
+                for row in annual_changes
+                if row["change_percent"] < lower_fence
+                or row["change_percent"] > upper_fence
+            ]
+
+    latest_annual_change = next(
+        (
+            row["change_percent"]
+            for row in reversed(annual_changes)
+            if row["year"] == int(latest["year"])
+        ),
+        None,
+    )
+
+    return {
+        "state": state,
+        "history_start_year": int(first["year"]),
+        "history_end_year": int(latest["year"]),
+        "history_years": len(rows),
+        "net_change_percent": net_change,
+        "median_annual_change_percent": median_annual_change,
+        "latest_annual_change_percent": latest_annual_change,
+        "unusual_observations": unusual_observations,
+        "outlier_assessment_available": outlier_assessment_available,
+        "outlier_rule": "Tukey 1.5×IQR fences on consecutive year-over-year changes",
+    }
+
+
 def _load_model(model_name):
     if model_name not in MODEL_NAMES:
         raise ValueError(f"Unknown model: {model_name}")

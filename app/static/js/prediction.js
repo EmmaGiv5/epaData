@@ -1,0 +1,357 @@
+(() => {
+    const app = document.getElementById("prediction-app");
+    if (!app) return;
+
+    const form = document.getElementById("prediction-form");
+    const stateSelect = document.getElementById("prediction-state");
+    const modelSelect = document.getElementById("prediction-model");
+    const status = document.getElementById("prediction-status");
+    const resultsBody = document.getElementById("prediction-results");
+    const analysisForm = document.getElementById("analysis-form");
+    const analysisStatus = document.getElementById("analysis-status");
+    const analysisResults = document.getElementById("analysis-results");
+    const analysisFindings = document.getElementById("analysis-findings");
+    const historyBody = document.getElementById("history-results");
+    const sensitivityBody = document.getElementById("sensitivity-results");
+    const expectedStates = app.dataset.states.split(",").filter(Boolean);
+    const numberFormat = new Intl.NumberFormat(undefined, {
+        maximumFractionDigits: 2,
+    });
+
+    function showStatus(message, isError = false) {
+        status.textContent = message;
+        status.setAttribute("aria-invalid", String(isError));
+    }
+
+    function formatNumber(value) {
+        const number = Number(value);
+        return value === null || value === undefined || !Number.isFinite(number)
+            ? "—"
+            : numberFormat.format(number);
+    }
+
+    function formatPercent(value) {
+        return value === null || value === undefined || !Number.isFinite(Number(value))
+            ? "—"
+            : `${formatNumber(value)}%`;
+    }
+
+    function appendCells(body, values) {
+        const row = document.createElement("tr");
+        for (const value of values) {
+            const cell = document.createElement("td");
+            cell.textContent = String(value);
+            row.append(cell);
+        }
+        body.append(row);
+    }
+
+    function addFinding(category, text, tone) {
+        const card = document.createElement("article");
+        card.className = `finding-card finding-card--${tone}`;
+        const heading = document.createElement("h4");
+        heading.textContent = category;
+        const description = document.createElement("p");
+        description.textContent = text;
+        card.append(heading, description);
+        analysisFindings.append(card);
+    }
+
+    function renderAnalysis(analysis) {
+        historyBody.replaceChildren();
+        sensitivityBody.replaceChildren();
+        analysisFindings.replaceChildren();
+
+        const results = analysis.results;
+        renderForecasts(
+            results.map(result => result.forecast),
+            !stateSelect.value
+        );
+        const forecastUp = results
+            .filter(result => result.forecast.predicted_co2 > result.forecast.latest_co2)
+            .map(result => result.forecast.state);
+        const forecastDown = results
+            .filter(result => result.forecast.predicted_co2 < result.forecast.latest_co2)
+            .map(result => result.forecast.state);
+        const historicalUp = results
+            .filter(result => result.history.net_change_percent > 0)
+            .map(result => result.history.state);
+        const historicalDown = results
+            .filter(result => result.history.net_change_percent < 0)
+            .map(result => result.history.state);
+
+        const forecastSummary = [];
+        if (forecastUp.length) {
+            forecastSummary.push(`Above latest value: ${forecastUp.join(", ")}.`);
+        }
+        if (forecastDown.length) {
+            forecastSummary.push(`Below latest value: ${forecastDown.join(", ")}.`);
+        }
+        if (!forecastSummary.length) {
+            forecastSummary.push("Forecasts match the latest values.");
+        }
+        addFinding("Forecast outlook", forecastSummary.join(" "), "forecast");
+
+        const historicalSummary = [];
+        if (historicalDown.length) {
+            historicalSummary.push(`Long-term decline: ${historicalDown.join(", ")}.`);
+        }
+        if (historicalUp.length) {
+            historicalSummary.push(`Long-term increase: ${historicalUp.join(", ")}.`);
+        }
+        const historicalChanges = results.filter(
+            result => result.history.net_change_percent !== null
+        );
+        if (historicalChanges.length > 1) {
+            const greatestDecline = historicalChanges.reduce((lowest, result) =>
+                result.history.net_change_percent < lowest.history.net_change_percent
+                    ? result
+                    : lowest
+            );
+            const smallestChange = historicalChanges.reduce((highest, result) =>
+                result.history.net_change_percent > highest.history.net_change_percent
+                    ? result
+                    : highest
+            );
+            historicalSummary.push(
+                `Net change ranged from ${formatPercent(greatestDecline.history.net_change_percent)} in ${greatestDecline.history.state} to ${formatPercent(smallestChange.history.net_change_percent)} in ${smallestChange.history.state}.`
+            );
+        }
+        addFinding(
+            "Historical trend",
+            historicalSummary.join(" ") || "A net trend could not be calculated from the available history.",
+            "trend"
+        );
+
+        const anomalousObservations = [];
+        const insufficientOutlierHistory = [];
+        for (const result of results) {
+            const { forecast, history, sensitivity } = result;
+            const unusual = history.unusual_observations;
+            if (!history.outlier_assessment_available) {
+                insufficientOutlierHistory.push(history.state);
+            }
+            anomalousObservations.push(
+                ...unusual.map(observation =>
+                    `${history.state} ${observation.year}: ${formatPercent(observation.change_percent)}`
+                )
+            );
+
+            const forecastChangePercent = forecast.latest_co2 > 0
+                ? (forecast.predicted_co2 / forecast.latest_co2 - 1) * 100
+                : null;
+            const unusualText = unusual.length
+                ? unusual.map(observation =>
+                    `${observation.year}: ${formatPercent(observation.change_percent)}`
+                ).join("; ")
+                : history.outlier_assessment_available
+                    ? "None by the 1.5×IQR rule"
+                    : "Insufficient consecutive years";
+
+            appendCells(historyBody, [
+                history.state,
+                `${history.history_start_year}–${history.history_end_year}`,
+                history.history_years,
+                formatPercent(history.net_change_percent),
+                formatPercent(history.median_annual_change_percent),
+                formatPercent(history.latest_annual_change_percent),
+                formatPercent(forecastChangePercent),
+                unusualText,
+            ]);
+
+            const points = sensitivity.points;
+            const lowestPoint = points[0];
+            const highestPoint = points[points.length - 1];
+            const responseChange =
+                highestPoint.predicted_co2 - lowestPoint.predicted_co2;
+            const predictions = points.map(point => point.predicted_co2);
+            const predictionRange =
+                Math.max(...predictions) - Math.min(...predictions);
+            const nonDecreasing = predictions.every(
+                (value, index) => index === 0 || value >= predictions[index - 1] - 0.01
+            );
+            const nonIncreasing = predictions.every(
+                (value, index) => index === 0 || value <= predictions[index - 1] + 0.01
+            );
+            const responseDescription = predictionRange < 0.01
+                ? "little change"
+                : nonDecreasing
+                    ? "a non-decreasing response"
+                    : nonIncreasing
+                        ? "a non-increasing response"
+                        : "a mixed, non-monotonic response";
+            addFinding(
+                `Model response · ${forecast.state}`,
+                `Across ±${formatPercent(analysis.variation_percent)} input variation, sampled predictions were ${responseDescription}, ranging from ${formatNumber(Math.min(...predictions))} to ${formatNumber(Math.max(...predictions))} short tons. Low-to-high endpoint change: ${formatNumber(responseChange)} short tons.`,
+                "sensitivity"
+            );
+
+            for (const point of points) {
+                appendCells(sensitivityBody, [
+                    forecast.state,
+                    formatPercent(point.co2_change_percent),
+                    formatNumber(point.input_co2),
+                    formatNumber(point.predicted_co2),
+                    formatNumber(point.prediction_change),
+                ]);
+            }
+        }
+
+        if (anomalousObservations.length) {
+            addFinding(
+                "Unusual observations",
+                `Review these year-over-year changes: ${anomalousObservations.join("; ")}.`,
+                "outlier"
+            );
+        } else if (!insufficientOutlierHistory.length) {
+            addFinding(
+                "Unusual observations",
+                "No historical annual changes fall outside the 1.5×IQR fences.",
+                "neutral"
+            );
+        }
+        if (insufficientOutlierHistory.length) {
+            addFinding(
+                "Unusual observations",
+                `Too few consecutive annual changes for an outlier assessment: ${insufficientOutlierHistory.join(", ")}.`,
+                "neutral"
+            );
+        }
+
+        analysisResults.hidden = false;
+        analysisStatus.textContent =
+            `Analysis complete for ${results.length} state(s) using ${modelSelect.selectedOptions[0].textContent}.`;
+        analysisStatus.setAttribute("aria-invalid", "false");
+    }
+
+    function appendRow(forecast) {
+        const row = document.createElement("tr");
+        const change = forecast.latest_co2 === undefined
+            ? null
+            : forecast.predicted_co2 - forecast.latest_co2;
+        const values = [
+            forecast.state,
+            forecast.latest_year ?? "—",
+            formatNumber(forecast.latest_co2),
+            forecast.target_year ?? "—",
+            formatNumber(forecast.predicted_co2),
+            formatNumber(change),
+        ];
+
+        for (const value of values) {
+            const cell = document.createElement("td");
+            cell.textContent = String(value);
+            row.append(cell);
+        }
+        resultsBody.append(row);
+    }
+
+    function renderForecasts(forecasts, allStates) {
+        const forecastsByState = new Map(
+            forecasts.map(forecast => [forecast.state, forecast])
+        );
+        const displayStates = allStates ? expectedStates : [stateSelect.value];
+        const missingStates = [];
+        resultsBody.replaceChildren();
+
+        for (const state of displayStates) {
+            const forecast = forecastsByState.get(state);
+            if (forecast) {
+                appendRow(forecast);
+            } else {
+                missingStates.push(state);
+                appendRow({ state });
+            }
+        }
+
+        if (missingStates.length) {
+            showStatus(
+                `No forecast data is available for: ${missingStates.join(", ")}.`,
+                true
+            );
+            return;
+        }
+
+        const year = forecasts[0]?.target_year;
+        showStatus(
+            allStates
+                ? `Forecasts ready for all five states${year ? ` for ${year}` : ""}.`
+                : `Forecast ready for ${stateSelect.value}${year ? ` for ${year}` : ""}.`
+        );
+    }
+
+    form.addEventListener("submit", async event => {
+        event.preventDefault();
+        resultsBody.replaceChildren();
+        showStatus("Calculating state CO₂ forecast…");
+        const button = form.querySelector("button[type='submit']");
+        button.disabled = true;
+
+        try {
+            const response = await fetch(app.dataset.predictUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    state: stateSelect.value || null,
+                    model: modelSelect.value,
+                }),
+            });
+            let body;
+            try {
+                body = await response.json();
+            } catch {
+                throw new Error(`The server returned an unreadable response (${response.status}).`);
+            }
+            if (!response.ok) {
+                throw new Error(body.error || `Request failed (${response.status}).`);
+            }
+
+            const forecasts = Array.isArray(body) ? body : [body];
+            renderForecasts(forecasts, !stateSelect.value);
+        } catch (error) {
+            showStatus(error.message, true);
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    analysisForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        analysisResults.hidden = true;
+        analysisStatus.textContent = "Analyzing model sensitivity and historical trends…";
+        analysisStatus.setAttribute("aria-invalid", "false");
+        const button = analysisForm.querySelector("button[type='submit']");
+        button.disabled = true;
+
+        try {
+            const response = await fetch(app.dataset.analysisUrl, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    state: stateSelect.value || null,
+                    model: modelSelect.value,
+                    variation_percent: Number(
+                        document.getElementById("analysis-variation").value
+                    ),
+                    steps: Number(document.getElementById("analysis-steps").value),
+                }),
+            });
+            let body;
+            try {
+                body = await response.json();
+            } catch {
+                throw new Error(`The server returned an unreadable response (${response.status}).`);
+            }
+            if (!response.ok) {
+                throw new Error(body.error || `Request failed (${response.status}).`);
+            }
+
+            renderAnalysis(body);
+        } catch (error) {
+            analysisStatus.textContent = error.message;
+            analysisStatus.setAttribute("aria-invalid", "true");
+        } finally {
+            button.disabled = false;
+        }
+    });
+})();

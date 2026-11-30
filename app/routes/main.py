@@ -113,6 +113,7 @@ from app.services.campd_service import (
     fetch_dataset_with_provenance,
     CAMPDServiceError,
 )
+from machine_learning.config import ANALYSIS_STATES, MODEL_NAMES
 
 
 main_bp = Blueprint("main", __name__)
@@ -367,6 +368,15 @@ def calculate():
             code=307,
         )
     return render_template("calc.html")
+
+
+@main_bp.get("/prediction")
+def prediction():
+    return render_template(
+        "prediction.html",
+        states=ANALYSIS_STATES,
+        models=MODEL_NAMES,
+    )
 
 
 @main_bp.route("/factored-calculations", methods=["GET", "POST"])

@@ -148,7 +148,11 @@
             <li>Control status is classified from the available annual unit control field; unspecified entries remain a separate group.</li>
             <li>These are descriptive comparisons, not statistical significance tests or causal conclusions.</li>
         </ul>
-        {% include "_model_panel.html" %}
+        <p>
+            <a class="button" href="{{ url_for('main.prediction') }}">
+                Predict next-year state CO₂
+            </a>
+        </p>
     {% else %}
         <p>No records were found for the selected dataset and period.</p>
     {% endif %}
