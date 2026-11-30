@@ -1,0 +1,51 @@
+{
+  "training_rows": 40,
+  "validation_rows": 5,
+  "test_rows": 5,
+  "models": {
+    "ridge": {
+      "display_name": "Ridge regression",
+      "model_path": "/mnt/c/Users/eegiv/Desktop/BackyardEcosystemSimulatorProject/epaData/saved_models/state_co2_ridge.joblib",
+      "metrics": {
+        "validation_2024": {
+          "mae": 1950387.6916206658,
+          "rmse": 2260237.4506385163,
+          "r2": 0.9759882994990688
+        },
+        "test_2025": {
+          "mae": 2174217.6422248776,
+          "rmse": 2784019.007386641,
+          "r2": 0.9679651059905482
+        }
+      }
+    },
+    "random_forest": {
+      "display_name": "Random forest",
+      "model_path": "/mnt/c/Users/eegiv/Desktop/BackyardEcosystemSimulatorProject/epaData/saved_models/state_co2_random_forest.joblib",
+      "metrics": {
+        "validation_2024": {
+          "mae": 1167785.2110927044,
+          "rmse": 1372416.6900945646,
+          "r2": 0.9911470753802993
+        },
+        "test_2025": {
+          "mae": 2713530.7590027126,
+          "rmse": 3338653.114554979,
+          "r2": 0.9539296516630755
+        }
+      }
+    }
+  },
+  "persistence_baseline": {
+    "validation_2024": {
+      "mae": 1777954.6151999992,
+      "rmse": 1958398.3775441486,
+      "r2": 0.9819732736601642
+    },
+    "test_2025": {
+      "mae": 1785833.3958000008,
+      "rmse": 2108120.0658945483,
+      "r2": 0.9816316737932128
+    }
+  }
+}

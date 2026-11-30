@@ -8,6 +8,7 @@ Split (by the year being predicted):
 
 import json
 
+from app import create_app
 import joblib
 import numpy as np
 import pandas as pd
@@ -18,6 +19,7 @@ from sklearn.linear_model import Ridge
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
 
 from machine_learning.config import (
     CATEGORICAL_FEATURES,
@@ -89,7 +91,7 @@ def _calculate_metrics(actual, predicted):
     return metrics
 
 
-def train_all():
+def _train_all():
     frame = get_forecast_data()
 
     if frame.empty:
@@ -173,6 +175,10 @@ def train_all():
 
     return results
 
+def train_all():
+    app = create_app()
+    with app.app_context():
+        return _train_all()
 
 if __name__ == "__main__":
     print(json.dumps(train_all(), indent=2))
