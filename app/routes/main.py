@@ -370,6 +370,13 @@ def calculate():
     return render_template("calc.html")
 
 
+@main_bp.get("/prediction/visualize/<chart_type>")
+def prediction_visualization(chart_type):
+    if chart_type not in ("prediction", "sensitivity"):
+        return redirect(url_for("main.prediction"))
+    return render_template("prediction_visualization.html", chart_type=chart_type, back_url=url_for("main.prediction"))
+
+
 @main_bp.get("/prediction")
 def prediction():
     return render_template(
