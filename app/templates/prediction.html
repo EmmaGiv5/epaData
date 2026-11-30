@@ -19,6 +19,8 @@
         id="prediction-app"
         data-predict-url="{{ url_for('ml.predict') }}"
         data-analysis-url="{{ url_for('ml.prediction_analysis') }}"
+        data-prediction-chart-url="{{ url_for('main.prediction_visualization', chart_type='prediction') }}"
+        data-sensitivity-chart-url="{{ url_for('main.prediction_visualization', chart_type='sensitivity') }}"
         data-states="{{ states|join(',') }}"
     >
         <form id="prediction-form" class="prediction-controls">
