@@ -365,8 +365,8 @@
         const cell = value => '"' + String(value ?? "").replace(/"/g, '""') + '"' ;
         const headers = ["State", "Latest data year", "Latest CO2 (short tons)", "Forecast year", "Predicted CO2 (short tons)"];
         const rows = availableForecasts.map(item => [item.state, item.latest_year, item.latest_co2, item.target_year, item.predicted_co2]);
-        const csv = [...metadata, [], headers, ...rows].map(row => row.map(cell).join(",")).join("\\r\\n");
-        const blob = new Blob(["\\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
+        const csv = [...metadata, [], headers, ...rows].map(row => row.map(cell).join(",")).join("\r\n");
+        const blob = new Blob(["\uFEFF" + csv], {type:"text/csv;charset=utf-8"});
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
